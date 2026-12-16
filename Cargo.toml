@@ -1,0 +1,22 @@
+[package]
+name = "werkright-agent"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "The werkright agent: a CLI and MCP server that runs werkright site flows in the user's own browser, with approval before anything is sent"
+repository = "https://github.com/werkright/werkright-agent"
+
+[[bin]]
+name = "werkright"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+rmcp = { version = "3.15", features = ["server", "transport-io", "macros"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sitedriver = { path = "../sitedriver/crates/sitedriver" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std"] }
