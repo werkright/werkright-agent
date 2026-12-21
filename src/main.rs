@@ -1,3 +1,4 @@
+mod account;
 mod doctor;
 mod mcp;
 
@@ -19,6 +20,10 @@ enum Cmd {
     Status,
     /// Check this machine for what the agent needs, exits non zero when something is missing.
     Doctor,
+    /// Connect this agent to your werkright account: approve it in the browser once.
+    Login,
+    /// Forget this machine's werkright token. Disconnect it in the account settings to revoke it.
+    Logout,
 }
 
 #[tokio::main]
@@ -29,6 +34,8 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&doctor::diagnose())?);
             Ok(())
         }
+        Cmd::Login => account::login().await,
+        Cmd::Logout => account::logout(),
         Cmd::Doctor => {
             let report = doctor::diagnose();
             for check in &report.checks {
