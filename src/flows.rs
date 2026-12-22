@@ -139,6 +139,8 @@ async fn on_this_thread(dir: &Path, flow: &str, name: String, input: Value, dry_
         Ok(_) => {}
         Err(f) if f.kind == "DryRun" => return Ok(json!({ "site": name, "result": "dry run passed, nothing was sent" })),
         Err(f) if flow == "signed_in" && f.kind == "AssertFailed" => return Ok(json!({ "site": name, "result": "not signed in" })),
+        // The flow stopped itself before the submit and says so.
+        Err(f) if ["not sent", "nothing was sent"].iter().any(|said| f.message.contains(said)) => bail!("{}: {}", f.kind, f.message),
         Err(f) if person.approved.get() && !dry_run => {
             bail!("{}: {}. The user had already approved, so it may have been sent. Check the site or the mailbox, do not run it again before that", f.kind, f.message)
         }
