@@ -142,9 +142,13 @@ impl Agent {
         description = "Fills a job's application form in the werkright browser and opens a page where the user sees every value and approves or declines. Only their approval sends it. Waits up to 15 minutes for them"
     )]
     async fn job_apply(&self, params: Parameters<Apply>) -> Result<String, String> {
-        let Apply { job, answers, files, dry_run } = params.0;
+        let Apply { job, answers, mut files, dry_run } = params.0;
         if let Some(path) = files.values().find(|p| !std::path::Path::new(p).is_file()) {
             return Err(format!("no such file: {path}"));
+        }
+        if cfg!(windows) {
+            // Flows read the file name after the last slash, Windows takes either kind.
+            files.values_mut().for_each(|path| *path = path.replace('\\', "/"));
         }
         text(flows::run("apply", Target::of(&job), json!({ "job_url": null, "answers": answers, "files": files }), dry_run).await)
     }

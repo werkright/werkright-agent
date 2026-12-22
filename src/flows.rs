@@ -129,6 +129,7 @@ async fn on_this_thread(dir: &Path, flow: &str, name: String, input: Value, dry_
     let person = Rc::new(Person { site: name.clone(), dry_run, ..Person::default() });
     host.set_human(person.clone());
     host.set_dry_run(dry_run);
+    host.set_main_world(site.manifest.flows.get(flow).is_some_and(|f| f.main_world));
     let outcome = site.run_on(host, &input).await;
     if let Some(browser) = &shared.browser {
         browser.close().await;
