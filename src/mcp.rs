@@ -1,6 +1,6 @@
 //! The agent's MCP server on stdio. Stdout carries the protocol, so nothing else may print there.
 
-use crate::{account, doctor};
+use crate::{account, doctor, flows};
 use anyhow::Result;
 use reqwest::Method;
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -8,7 +8,8 @@ use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub struct Agent;
@@ -91,15 +92,68 @@ pub struct Sync {
     pub items: Vec<SyncItem>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub struct SiteUrl {
+    /// Any address on the site, for example a job's page.
+    pub url: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct JobUrl {
+    /// The job's page on the site that takes the application.
+    pub job_url: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct Apply {
+    pub job_url: String,
+    /// Field id from `job_questions` to the answer, for a choice one of its options.
+    pub answers: BTreeMap<String, String>,
+    /// File field id from `job_questions` to the absolute path of the file on this machine.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    /// Fills the form and shows it to the user, but never sends it.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
 fn text(result: Result<Value>) -> Result<String, String> {
     result.and_then(|v| Ok(serde_json::to_string_pretty(&v)?)).map_err(|e| e.to_string())
 }
 
 #[tool_router]
 impl Agent {
-    #[tool(name = "status", description = "Agent and engine versions, and whether Chrome and the browser extension bridge are set up on this machine")]
+    #[tool(name = "status", description = "Agent and engine versions, and whether a browser and the werkright account are set up on this machine")]
     fn status(&self) -> Json<doctor::Report> {
         Json(doctor::diagnose())
+    }
+
+    #[tool(name = "job_questions", description = "What a job's application form asks: one record per field with its id, label, kind, options and whether it is required. Sends nothing")]
+    async fn job_questions(&self, params: Parameters<JobUrl>) -> Result<String, String> {
+        let url = params.0.job_url;
+        text(flows::run("questions", &url, json!({ "job_url": url }), false).await)
+    }
+
+    #[tool(
+        name = "job_apply",
+        description = "Fills a job's application form in the werkright browser and opens a page where the user sees every value and approves or declines. Only their approval sends it. Waits up to 15 minutes for them"
+    )]
+    async fn job_apply(&self, params: Parameters<Apply>) -> Result<String, String> {
+        let Apply { job_url, answers, files, dry_run } = params.0;
+        if let Some(path) = files.values().find(|p| !std::path::Path::new(p).is_file()) {
+            return Err(format!("no such file: {path}"));
+        }
+        text(flows::run("apply", &job_url, json!({ "job_url": job_url, "answers": answers, "files": files }), dry_run).await)
+    }
+
+    #[tool(name = "site_signed_in", description = "Whether the user is signed in to a job site in the werkright browser")]
+    async fn site_signed_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
+        text(flows::run("signed_in", &params.0.url, json!({}), false).await)
+    }
+
+    #[tool(name = "site_sign_in", description = "Opens a job site in the werkright browser so the user signs in there by hand. Never ask for their password. Waits up to 10 minutes")]
+    async fn site_sign_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
+        text(flows::run("sign_in", &params.0.url, json!({}), false).await)
     }
 
     #[tool(name = "applications_list", description = "The user's tracked applications and enquiries, the most recently changed first, each with its stage and newest step")]
@@ -156,6 +210,8 @@ impl ServerHandler for Agent {
 
 const INSTRUCTIONS: &str = "werkright runs site flows in the user's own browser and keeps the user's application tracker on werkright.com, \
 which the user sees on the Applications page. Nothing is ever sent to a site without the user approving the exact text first. \
+To apply: read the form with job_questions, prepare the answers with the user and never invent one, then job_apply. The user approves on \
+a page that opens in their browser. After it was sent, save it with application_save. Apply to one job at a time and only to jobs the user chose. \
 To track progress from mail: list the applications, search the user's mailbox for mail from each company or site, and add one step per \
 relevant mail with its Message-ID (message_in for a reply, interview for an invitation, offer, rejected, received for a new enquiry). \
 Write a short neutral summary as the step text, never copy the mail. A mail that matches no application and is a real enquiry or \
@@ -164,7 +220,7 @@ application confirmation becomes a new application via application_save. The too
 pub async fn serve() -> Result<()> {
     eprintln!("werkright agent {} serving MCP on stdio", env!("CARGO_PKG_VERSION"));
     if !account::signed_in() {
-        eprintln!("not signed in to werkright.com, the tracker tools need `werkright login`");
+        eprintln!("not signed in to werkright.com, the tools need `werkright login`");
     }
     Agent.serve(rmcp::transport::stdio()).await?.waiting().await?;
     Ok(())

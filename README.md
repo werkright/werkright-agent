@@ -1,6 +1,6 @@
 # werkright agent
 
-The werkright agent connects your own AI assistant to your [werkright](https://werkright.com) account. Today it keeps your application tracker. Next it runs job site flows in your own browser (checking that you are signed in, reading your profile, filling and sending applications). Nothing is ever sent to a site without you approving the exact text first.
+The werkright agent connects your own AI assistant to your [werkright](https://werkright.com) account. It keeps your application tracker and fills job applications in a browser on your machine. Nothing is ever sent to a site without you approving the exact values first.
 
 ```sh
 werkright login     # connect the agent to your werkright account, you approve it in the browser once
@@ -15,12 +15,21 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 
 - One binary. Every feature is an MCP tool, the CLI commands are for people.
 - Sign in to your werkright account through OAuth. The agent never sees passwords for job sites.
-- Planned: site flows come from the werkright API, signed, one site at a time, and run in the sitedriver engine. A fix to a site reaches you on the next run without updating the agent.
-- Planned: a werkright profile in your installed Chrome or Edge, separate from your everyday one, without an extension. You sign in to the job sites there once.
-- Before any submit the agent shows you the exact values and waits for your OK. Every run is recorded, so a problem you report can be replayed and fixed.
+- What to do on a job site comes from the werkright API as a site flow, signed, one site at a time, and runs in the [sitedriver](https://github.com/werkright/sitedriver) engine. The agent runs nothing that is not signed by werkright. A fix to a site reaches you on the next run without updating the agent.
+- It starts your installed Chrome, Edge, Brave or Chromium with a profile of its own, separate from your everyday one and without an extension. You sign in to a job site there once, by hand.
+- Before anything is sent a page opens in your everyday browser with every value and a picture of the form. It is sent only when you press the button there. A dry run stops before that step.
+- A mail that moves an application is identified by a hash of its Message-ID made on your machine, the mail itself is never sent.
 
-## Status
+## Tools
 
-MCP server, `status`, `doctor`, `login` and the application tracker work. Your assistant lists, saves and syncs your applications and adds steps it finds in your mail. A mail is identified by a hash of its Message-ID made on your machine, the mail itself is never sent. You see the result on the Applications page of werkright.com. Next are fetching signed site flows, the browser profile, and the flow tools (signed in check, profile, apply). `doctor` still looks for the native messaging host of an earlier plan.
+| Tool | What it does |
+|---|---|
+| `job_questions` | what a job's application form asks |
+| `job_apply` | fills the form and sends it after your approval, or stops before it as a dry run |
+| `site_sign_in`, `site_signed_in` | you sign in to a job site by hand, or the agent checks that you are |
+| `applications_list`, `application_get`, `application_save`, `application_add_events`, `applications_sync` | your application tracker on werkright.com |
+| `status` | versions and what this machine is missing |
+
+Applying works on Personio career pages so far, signing in on freelancermap. Reading your profile from a site is next.
 
 AGPL-3.0-only.

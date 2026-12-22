@@ -1,6 +1,8 @@
 mod account;
 mod doctor;
+mod flows;
 mod mcp;
+mod person;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};

@@ -18,11 +18,16 @@ pub fn site() -> String {
     std::env::var("WERKRIGHT_URL").unwrap_or_else(|_| "https://werkright.com".into()).trim_end_matches('/').to_string()
 }
 
-fn token_file() -> Result<PathBuf> {
-    Ok(dirs::config_dir().context("no config directory")?.join("werkright").join("token"))
+/// The agent's own folder: the token and the browser profile.
+pub fn home() -> Result<PathBuf> {
+    Ok(dirs::config_dir().context("no config directory")?.join("werkright"))
 }
 
-fn random() -> Result<String> {
+fn token_file() -> Result<PathBuf> {
+    Ok(home()?.join("token"))
+}
+
+pub fn random() -> Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| anyhow!("no randomness: {e}"))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
@@ -91,7 +96,7 @@ pub async fn login() -> Result<()> {
 }
 
 /// The website's language for the approval page, German for a German system.
-fn locale() -> &'static str {
+pub fn locale() -> &'static str {
     let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).unwrap_or_default();
     if lang.starts_with("de") { "de" } else { "en" }
 }
@@ -118,6 +123,15 @@ async fn callback(listener: &TcpListener, state: &str) -> Result<String> {
 
 /// One call to the account through the website, the answer as JSON (null for none).
 pub async fn call(method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value> {
+    send(method, path, body).await?.context("404 Not Found")
+}
+
+/// Reads from the account, none for what it does not have.
+pub async fn find(path: &str) -> Result<Option<Value>> {
+    send(reqwest::Method::GET, path, None).await
+}
+
+async fn send(method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Option<Value>> {
     let mut request = reqwest::Client::new().request(method, format!("{}/agent/v1/me{path}", site())).bearer_auth(token()?);
     if let Some(body) = body {
         request = request.json(&body);
@@ -128,10 +142,13 @@ pub async fn call(method: reqwest::Method, path: &str, body: Option<Value>) -> R
     if status == reqwest::StatusCode::UNAUTHORIZED {
         bail!("the account refused the token, run `werkright login` again");
     }
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
     if !status.is_success() {
         bail!("{status}: {text}");
     }
-    Ok(if text.is_empty() { Value::Null } else { serde_json::from_str(&text)? })
+    Ok(Some(if text.is_empty() { Value::Null } else { serde_json::from_str(&text)? }))
 }
 
 /// The reference a mail is kept under: a hash of its Message-ID, so the ID itself never leaves this machine.
