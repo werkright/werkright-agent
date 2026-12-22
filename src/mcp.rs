@@ -155,12 +155,12 @@ impl Agent {
 
     #[tool(name = "site_signed_in", description = "Whether the user is signed in to a job site in the werkright browser")]
     async fn site_signed_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
-        text(flows::run("signed_in", Target::Page(params.0.url), json!({}), false).await)
+        text(flows::run("signed_in", Target::Page(params.0.url), json!({ "job_url": null }), false).await)
     }
 
     #[tool(name = "site_sign_in", description = "Opens a job site in the werkright browser so the user signs in there by hand. Never ask for their password. Waits up to 10 minutes")]
     async fn site_sign_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
-        text(flows::run("sign_in", Target::Page(params.0.url), json!({}), false).await)
+        text(flows::run("sign_in", Target::Page(params.0.url), json!({ "job_url": null }), false).await)
     }
 
     #[tool(name = "applications_list", description = "The user's tracked applications and enquiries, the most recently changed first, each with its stage and newest step")]
