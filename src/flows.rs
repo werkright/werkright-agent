@@ -2,6 +2,7 @@
 //! pinned key, run by sitedriver in a browser profile of its own.
 
 use crate::person::Person;
+use crate::report::{self, Failed};
 use crate::{account, doctor};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
@@ -37,6 +38,8 @@ struct Signed {
 #[derive(Deserialize)]
 struct Payload {
     site: String,
+    #[serde(default)]
+    revision: i32,
     issued_at: DateTime<Utc>,
     #[serde(default)]
     job_url: Option<String>,
@@ -109,16 +112,16 @@ pub async fn run(flow: &str, target: Target, mut input: Value, dry_run: bool) ->
         ensure!(Path::new(name).file_name().is_some_and(|n| n == name.as_str()), "bad file name {name}");
         std::fs::write(dir.path().join(name), text)?;
     }
-    let (flow, site) = (flow.to_string(), payload.site);
+    let (flow, site, revision) = (flow.to_string(), payload.site, payload.revision);
     // The engine's types stay on one thread.
     tokio::task::spawn_blocking(move || {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        tokio::task::LocalSet::new().block_on(&runtime, on_this_thread(dir.path(), &flow, site, input, dry_run))
+        tokio::task::LocalSet::new().block_on(&runtime, on_this_thread(dir.path(), &flow, site, revision, input, dry_run))
     })
     .await?
 }
 
-async fn on_this_thread(dir: &Path, flow: &str, name: String, input: Value, dry_run: bool) -> Result<Value> {
+async fn on_this_thread(dir: &Path, flow: &str, name: String, revision: i32, input: Value, dry_run: bool) -> Result<Value> {
     let site = Site::load(&dir.join("site.yml"), flow).with_context(|| format!("{name} has no flow {flow}"))?;
     let mut config = Config::from_env()?;
     config.chrome = doctor::browser().context("no Chrome, Edge, Brave or Chromium found on this machine")?;
@@ -135,6 +138,11 @@ async fn on_this_thread(dir: &Path, flow: &str, name: String, input: Value, dry_
         browser.close().await;
     }
     let outcome = outcome?;
+    let failed = outcome.result.as_ref().err().filter(|f| !(["DryRun", "NotApproved"].contains(&f.kind.as_str()) || flow == "signed_in" && f.kind == "AssertFailed" || person.refused.get()));
+    match failed {
+        Some(f) => report::keep(&Failed { site: &name, revision, flow, input: &input, kind: &f.kind, message: &f.message }),
+        None => report::forget(),
+    }
     match outcome.result {
         Ok(_) => {}
         Err(f) if f.kind == "DryRun" => return Ok(json!({ "site": name, "result": "dry run passed, nothing was sent" })),

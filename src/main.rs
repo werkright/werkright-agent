@@ -3,6 +3,7 @@ mod doctor;
 mod flows;
 mod mcp;
 mod person;
+mod report;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};

@@ -1,7 +1,7 @@
 //! The agent's MCP server on stdio. Stdout carries the protocol, so nothing else may print there.
 
 use crate::flows::{self, Target};
-use crate::{account, doctor};
+use crate::{account, doctor, report};
 use anyhow::Result;
 use reqwest::Method;
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -153,6 +153,14 @@ impl Agent {
         text(flows::run("apply", Target::of(&job), json!({ "job_url": null, "answers": answers, "files": files }), dry_run).await)
     }
 
+    #[tool(
+        name = "report_problem",
+        description = "Offers the user to report the last failed run of a form to werkright. A page opens with the exact text, made on this machine without their answers and files, and only their button sends it. Use it when a form does not work, not for a missing or refused answer, and ask the user first"
+    )]
+    async fn report_problem(&self) -> Result<String, String> {
+        text(report::offer().await)
+    }
+
     #[tool(name = "site_signed_in", description = "Whether the user is signed in to a job site in the werkright browser")]
     async fn site_signed_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
         text(flows::run("signed_in", Target::Page(params.0.url), json!({ "job_url": null }), false).await)
@@ -218,7 +226,7 @@ impl ServerHandler for Agent {
 const INSTRUCTIONS: &str = "werkright runs site flows in the user's own browser and keeps the user's application tracker on werkright.com, \
 which the user sees on the Applications page. Nothing is ever sent to a site without the user approving the exact text first. \
 To apply: read the form with job_questions, prepare the answers with the user and never invent one, then job_apply. The user approves on \
-a page that opens in their browser. After it was sent, save it with application_save. Apply to one job at a time and only to jobs the user chose. \
+a page that opens in their browser. After it was sent, save it with application_save. When a form does not work, ask the user whether to report it and call report_problem. Apply to one job at a time and only to jobs the user chose. \
 To track progress from mail: list the applications, search the user's mailbox for mail from each company or site, and add one step per \
 relevant mail with its Message-ID (message_in for a reply, interview for an invitation, offer, rejected, received for a new enquiry). \
 Write a short neutral summary as the step text, never copy the mail. A mail that matches no application and is a real enquiry or \

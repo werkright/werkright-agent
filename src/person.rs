@@ -21,9 +21,11 @@ pub struct Person {
     pub dry_run: bool,
     /// Set once the person approved, from then on a failed run may still have sent something.
     pub approved: Cell<bool>,
+    /// Set when they cancelled or declined, which is no fault of the flow.
+    pub refused: Cell<bool>,
 }
 
-fn say(de: &'static str, en: &'static str) -> &'static str {
+pub fn say(de: &'static str, en: &'static str) -> &'static str {
     if locale() == "de" { de } else { en }
 }
 
@@ -93,6 +95,16 @@ async fn ask(title: &str, body: &str, yes: &str, no: &str, wait: Duration) -> Re
     tokio::time::timeout(wait, answered).await.map_err(|_| format!("no answer within {} minutes", wait.as_secs() / 60))
 }
 
+fn rows(fields: &Value) -> String {
+    let row = |(k, v): (&String, &Value)| format!("<dt>{}</dt><dd>{}</dd>", escape(k), escape(&v.as_str().map_or_else(|| v.to_string(), str::to_string)));
+    format!("<dl>{}</dl>", fields.as_object().into_iter().flatten().map(row).collect::<String>())
+}
+
+/// Shows `fields` word for word and asks whether they may be sent.
+pub async fn confirm(title: &str, note: &str, fields: &Value, yes: &str, no: &str) -> Result<bool, String> {
+    ask(&escape(title), &format!("<p><b>{}</b></p>{}", escape(note), rows(fields)), yes, no, APPROVE_WAIT).await
+}
+
 impl Human for Person {
     fn handoff<'a>(&'a self, _kind: &'a str, message: &'a str, timeout: Duration) -> LocalFuture<'a, Result<(), String>> {
         Box::pin(async move {
@@ -100,19 +112,16 @@ impl Human for Person {
             let body = format!("<p>{}</p><p>{hint}</p>", escape(message));
             match ask(&escape(&self.site), &body, say("Erledigt, weiter", "Done, continue"), say("Abbrechen", "Cancel"), timeout).await? {
                 true => Ok(()),
-                false => Err("the person cancelled".into()),
+                false => {
+                    self.refused.set(true);
+                    Err("the person cancelled".into())
+                }
             }
         })
     }
 
     fn approve<'a>(&'a self, fields: &'a Value, screenshot: Option<&'a str>) -> LocalFuture<'a, Result<bool, String>> {
         Box::pin(async move {
-            let rows: String = fields
-                .as_object()
-                .into_iter()
-                .flatten()
-                .map(|(k, v)| format!("<dt>{}</dt><dd>{}</dd>", escape(k), escape(&v.as_str().map_or_else(|| v.to_string(), str::to_string))))
-                .collect();
             let note = if self.dry_run {
                 say("Probelauf, es wird nichts gesendet.", "Dry run, nothing will be sent.")
             } else {
@@ -121,8 +130,9 @@ impl Human for Person {
             let shot = screenshot.filter(|s| BASE64.decode(s).is_ok()).map(|s| format!("<img alt=\"\" src=\"data:image/png;base64,{s}\">")).unwrap_or_default();
             let title = format!("{} {}", say("Freigabe für", "Approval for"), escape(&self.site));
             let yes = if self.dry_run { say("Passt so", "Looks right") } else { say("Zustimmen und senden", "Approve and send") };
-            let approved = ask(&title, &format!("<p><b>{note}</b></p><dl>{rows}</dl>{shot}"), yes, say("Ablehnen", "Decline"), APPROVE_WAIT).await?;
+            let approved = ask(&title, &format!("<p><b>{note}</b></p>{}{shot}", rows(fields)), yes, say("Ablehnen", "Decline"), APPROVE_WAIT).await?;
             self.approved.set(approved);
+            self.refused.set(!approved);
             Ok(approved)
         })
     }

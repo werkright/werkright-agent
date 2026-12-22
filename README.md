@@ -18,6 +18,7 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 - What to do on a job site comes from the werkright API as a site flow, signed, one site at a time, and runs in the [sitedriver](https://github.com/werkright/sitedriver) engine. The agent runs nothing that is not signed by werkright. A fix to a site reaches you on the next run without updating the agent.
 - It starts your installed Chrome, Edge, Brave or Chromium with a profile of its own, separate from your everyday one and without an extension. You sign in to a job site there once, by hand.
 - Before anything is sent a page opens in your everyday browser with every value and a picture of the form. It is sent only when you press the button there. A dry run stops before that step.
+- When a form fails, your assistant can offer you a report. It is made on your machine without your answers and files, you see the exact text first, and it is sent only when you press the button.
 - A mail that moves an application is identified by a hash of its Message-ID made on your machine, the mail itself is never sent.
 
 ## Tools
@@ -26,6 +27,7 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 |---|---|
 | `job_questions` | what a job's application form asks, for a job by its number or page on werkright |
 | `job_apply` | fills the form and sends it after your approval, or stops before it as a dry run |
+| `report_problem` | offers you to report the last failed form, you read the text and press the button |
 | `site_sign_in`, `site_signed_in` | you sign in to a job site by hand, or the agent checks that you are |
 | `applications_list`, `application_get`, `application_save`, `application_add_events`, `applications_sync` | your application tracker on werkright.com |
 | `status` | versions and what this machine is missing |
