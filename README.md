@@ -30,6 +30,6 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 | `applications_list`, `application_get`, `application_save`, `application_add_events`, `applications_sync` | your application tracker on werkright.com |
 | `status` | versions and what this machine is missing |
 
-Applying works on Personio career pages so far, signing in on freelancermap. Reading your profile from a site is next.
+It fills in the forms of Personio, Teamtailor, Recruitee, Greenhouse, Ashby, Lever, JOIN, softgarden, onlyfy, SmartRecruiters, rexx systems, Workable, d.vinci, BambooHR, Pinpoint, Talos360, HR4YOU and Coveto, and those of several freelance agencies. Setup for each system is on [werkright.com](https://werkright.com/en/get-agent). Reading your profile from a site is next.
 
 AGPL-3.0-only.
