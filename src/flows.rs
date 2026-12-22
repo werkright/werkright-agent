@@ -38,12 +38,35 @@ struct Signed {
 struct Payload {
     site: String,
     issued_at: DateTime<Utc>,
+    #[serde(default)]
+    job_url: Option<String>,
     manifest: String,
     files: BTreeMap<String, String>,
 }
 
-/// The payload when werkright signed it, just now and for this host.
-fn verify(signed: &Signed, host: &str) -> Result<Payload> {
+/// Where a run goes: a page's address, or a job by its werkright number.
+#[derive(Clone)]
+pub enum Target {
+    Page(String),
+    Job(i64),
+}
+
+impl Target {
+    /// A bare number or a werkright job page is that job, any other address is the page itself.
+    pub fn of(text: &str) -> Self {
+        let text = text.trim();
+        let ours = text.strip_prefix(&format!("{}/", account::site())).and_then(|path| path.split('/').nth(2)).map(|slug| slug.split(['-', '?', '#']).next().unwrap_or_default());
+        ours.unwrap_or(text).parse().map_or_else(|_| Self::Page(text.into()), Self::Job)
+    }
+}
+
+fn host_of(url: &str) -> Result<String> {
+    let url = reqwest::Url::parse(url).with_context(|| format!("not a web address: {url}"))?;
+    Ok(url.host_str().context("the address has no host")?.to_string())
+}
+
+/// The payload when werkright signed it, just now and for this host. None takes the host of the job it names.
+fn verify(signed: &Signed, host: Option<String>) -> Result<Payload> {
     let key = std::env::var("WERKRIGHT_FLOWS_KEY").unwrap_or_else(|_| KEY.into());
     let key: [u8; 32] = BASE64.decode(key)?.try_into().ok().context("the flows key has 32 bytes")?;
     let signature = Signature::from_slice(&BASE64.decode(&signed.signature)?)?;
@@ -52,6 +75,10 @@ fn verify(signed: &Signed, host: &str) -> Result<Payload> {
         .context("the site flows are not signed by werkright, nothing was run")?;
     let payload: Payload = serde_json::from_str(&signed.payload)?;
     ensure!((Utc::now() - payload.issued_at).num_minutes().abs() <= MAX_AGE_MINUTES, "the site flows are outdated, or this machine's clock is wrong");
+    let host = match host {
+        Some(host) => host,
+        None => host_of(payload.job_url.as_deref().context("werkright named no address for this job")?)?,
+    };
     let site = sitedriver::parse(&payload.manifest)?.site;
     let hosts = site.get("hosts").and_then(Value::as_array).into_iter().flatten().chain(site.get("domain")).filter_map(Value::as_str);
     let covered = hosts.into_iter().any(|h| host == h || host.strip_suffix(h).is_some_and(|rest| rest.ends_with('.')));
@@ -59,15 +86,23 @@ fn verify(signed: &Signed, host: &str) -> Result<Payload> {
     Ok(payload)
 }
 
-/// Runs `flow` of the site `url` belongs to with `input`.
-pub async fn run(flow: &str, url: &str, input: Value, dry_run: bool) -> Result<Value> {
+/// Runs `flow` of the site `target` belongs to with `input`, which gets the page as its `job_url` when it has that field.
+pub async fn run(flow: &str, target: Target, mut input: Value, dry_run: bool) -> Result<Value> {
     let _one = RUNNING.try_lock().context("another run is using the werkright browser, wait until it is done")?;
-    let url = reqwest::Url::parse(url).with_context(|| format!("not a web address: {url}"))?;
-    let host = url.host_str().context("the address has no host")?.to_string();
-    let Some(answer) = account::find(&format!("/flows?host={host}")).await? else {
-        bail!("werkright has no flows for {host} yet. Give the user the link, they apply by hand");
+    let (query, host) = match &target {
+        Target::Page(url) => (format!("host={}", host_of(url)?), Some(host_of(url)?)),
+        Target::Job(id) => (format!("job={id}"), None),
     };
-    let payload = verify(&serde_json::from_value(answer)?, &host)?;
+    let Some(answer) = account::find(&format!("/flows?{query}")).await? else {
+        bail!("werkright has no flows for {} yet. Give the user the link, they apply by hand", host.as_deref().unwrap_or("this job"));
+    };
+    let payload = verify(&serde_json::from_value(answer)?, host)?;
+    if let Some(job_url) = input.get_mut("job_url") {
+        *job_url = match (target, payload.job_url) {
+            (Target::Page(url), _) => url.into(),
+            (Target::Job(_), named) => named.into(),
+        };
+    }
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("site.yml"), &payload.manifest)?;
     for (name, text) in &payload.files {

@@ -1,6 +1,7 @@
 //! The agent's MCP server on stdio. Stdout carries the protocol, so nothing else may print there.
 
-use crate::{account, doctor, flows};
+use crate::flows::{self, Target};
+use crate::{account, doctor};
 use anyhow::Result;
 use reqwest::Method;
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -100,14 +101,17 @@ pub struct SiteUrl {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct JobUrl {
-    /// The job's page on the site that takes the application.
-    pub job_url: String,
+    /// The job on werkright, its number or its page there. That also finds the form of a company with its own domain.
+    /// Else the job's page on the site that takes the application.
+    pub job: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Apply {
-    pub job_url: String,
-    /// Field id from `job_questions` to the answer, for a choice one of its options.
+    /// As for `job_questions`.
+    pub job: String,
+    /// Field id from `job_questions` to the answer, for a choice one of its options, several options of a `multiple`
+    /// question one per line, a date as 2027-02-01.
     pub answers: BTreeMap<String, String>,
     /// File field id from `job_questions` to the absolute path of the file on this machine.
     #[serde(default)]
@@ -130,8 +134,7 @@ impl Agent {
 
     #[tool(name = "job_questions", description = "What a job's application form asks: one record per field with its id, label, kind, options and whether it is required. Sends nothing")]
     async fn job_questions(&self, params: Parameters<JobUrl>) -> Result<String, String> {
-        let url = params.0.job_url;
-        text(flows::run("questions", &url, json!({ "job_url": url }), false).await)
+        text(flows::run("questions", Target::of(&params.0.job), json!({ "job_url": null }), false).await)
     }
 
     #[tool(
@@ -139,21 +142,21 @@ impl Agent {
         description = "Fills a job's application form in the werkright browser and opens a page where the user sees every value and approves or declines. Only their approval sends it. Waits up to 15 minutes for them"
     )]
     async fn job_apply(&self, params: Parameters<Apply>) -> Result<String, String> {
-        let Apply { job_url, answers, files, dry_run } = params.0;
+        let Apply { job, answers, files, dry_run } = params.0;
         if let Some(path) = files.values().find(|p| !std::path::Path::new(p).is_file()) {
             return Err(format!("no such file: {path}"));
         }
-        text(flows::run("apply", &job_url, json!({ "job_url": job_url, "answers": answers, "files": files }), dry_run).await)
+        text(flows::run("apply", Target::of(&job), json!({ "job_url": null, "answers": answers, "files": files }), dry_run).await)
     }
 
     #[tool(name = "site_signed_in", description = "Whether the user is signed in to a job site in the werkright browser")]
     async fn site_signed_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
-        text(flows::run("signed_in", &params.0.url, json!({}), false).await)
+        text(flows::run("signed_in", Target::Page(params.0.url), json!({}), false).await)
     }
 
     #[tool(name = "site_sign_in", description = "Opens a job site in the werkright browser so the user signs in there by hand. Never ask for their password. Waits up to 10 minutes")]
     async fn site_sign_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
-        text(flows::run("sign_in", &params.0.url, json!({}), false).await)
+        text(flows::run("sign_in", Target::Page(params.0.url), json!({}), false).await)
     }
 
     #[tool(name = "applications_list", description = "The user's tracked applications and enquiries, the most recently changed first, each with its stage and newest step")]
