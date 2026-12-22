@@ -24,7 +24,7 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 
 | Tool | What it does |
 |---|---|
-| `job_questions` | what a job's application form asks |
+| `job_questions` | what a job's application form asks, for a job by its number or page on werkright |
 | `job_apply` | fills the form and sends it after your approval, or stops before it as a dry run |
 | `site_sign_in`, `site_signed_in` | you sign in to a job site by hand, or the agent checks that you are |
 | `applications_list`, `application_get`, `application_save`, `application_add_events`, `applications_sync` | your application tracker on werkright.com |
