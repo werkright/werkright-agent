@@ -65,8 +65,8 @@ fn host_of(url: &str) -> Result<String> {
     Ok(url.host_str().context("the address has no host")?.to_string())
 }
 
-/// The payload when werkright signed it, just now and for this host. None takes the host of the job it names.
-fn verify(signed: &Signed, host: Option<String>) -> Result<Payload> {
+/// The payload when werkright signed it just now, for `host` or, without one, for the job whose address it names.
+fn verify(signed: &Signed, host: Option<&str>) -> Result<Payload> {
     let key = std::env::var("WERKRIGHT_FLOWS_KEY").unwrap_or_else(|_| KEY.into());
     let key: [u8; 32] = BASE64.decode(key)?.try_into().ok().context("the flows key has 32 bytes")?;
     let signature = Signature::from_slice(&BASE64.decode(&signed.signature)?)?;
@@ -75,9 +75,9 @@ fn verify(signed: &Signed, host: Option<String>) -> Result<Payload> {
         .context("the site flows are not signed by werkright, nothing was run")?;
     let payload: Payload = serde_json::from_str(&signed.payload)?;
     ensure!((Utc::now() - payload.issued_at).num_minutes().abs() <= MAX_AGE_MINUTES, "the site flows are outdated, or this machine's clock is wrong");
-    let host = match host {
-        Some(host) => host,
-        None => host_of(payload.job_url.as_deref().context("werkright named no address for this job")?)?,
+    let Some(host) = host else {
+        ensure!(payload.job_url.is_some(), "werkright named no address for this job");
+        return Ok(payload);
     };
     let site = sitedriver::parse(&payload.manifest)?.site;
     let hosts = site.get("hosts").and_then(Value::as_array).into_iter().flatten().chain(site.get("domain")).filter_map(Value::as_str);
@@ -96,7 +96,7 @@ pub async fn run(flow: &str, target: Target, mut input: Value, dry_run: bool) ->
     let Some(answer) = account::find(&format!("/flows?{query}")).await? else {
         bail!("werkright has no flows for {} yet. Give the user the link, they apply by hand", host.as_deref().unwrap_or("this job"));
     };
-    let payload = verify(&serde_json::from_value(answer)?, host)?;
+    let payload = verify(&serde_json::from_value(answer)?, host.as_deref())?;
     if let Some(job_url) = input.get_mut("job_url") {
         *job_url = match (target, payload.job_url) {
             (Target::Page(url), _) => url.into(),
