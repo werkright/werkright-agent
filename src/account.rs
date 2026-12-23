@@ -112,9 +112,17 @@ async fn callback(listener: &TcpListener, state: &str) -> Result<String> {
         let url = reqwest::Url::parse(&format!("http://127.0.0.1{path}"))?;
         let param = |key: &str| url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
         let ok = url.path() == "/callback" && param("state").as_deref() == Some(state);
-        let body = if ok { "werkright agent connected. You can close this tab." } else { "Unexpected request." };
+        let declined = ok && param("error").is_some();
+        let body = match (ok, declined) {
+            (_, true) => "The agent was not connected. You can close this tab.",
+            (true, _) => "werkright agent connected. You can close this tab.",
+            _ => "Unexpected request.",
+        };
         let response = format!("HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         stream.write_all(response.as_bytes()).await?;
+        if declined {
+            bail!("the connection was declined on the website, nothing was connected");
+        }
         if ok && let Some(code) = param("code") {
             return Ok(code);
         }
