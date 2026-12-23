@@ -1,6 +1,6 @@
 [package]
 name = "werkright-agent"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 license = "AGPL-3.0-only"
 description = "The werkright agent: a CLI and MCP server that runs werkright site flows in the user's own browser, with approval before anything is sent"
@@ -27,6 +27,6 @@ serde = { version = "1", features = ["derive"] }
 # The approval page lists the values in the form's order.
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
-sitedriver = { git = "https://github.com/werkright/sitedriver", rev = "6b9fdb823658db8d481a093097684377396ac065" }
+sitedriver = { git = "https://github.com/werkright/sitedriver", rev = "bb0b1b00e0f7a80c412a0d7b9b5c552ea33bb169" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "net", "io-util", "time"] }
