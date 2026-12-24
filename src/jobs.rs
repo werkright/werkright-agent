@@ -258,6 +258,10 @@ pub async fn search(s: Search) -> Result<String> {
     Ok(out)
 }
 
+fn day(time: &str) -> &str {
+    time.get(..10).unwrap_or(time)
+}
+
 fn words(values: &Value) -> Vec<&str> {
     values.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
 }
@@ -279,7 +283,7 @@ fn line(job: &Value) -> String {
         place,
         facts.join(", "),
         pay(job),
-        posted.chars().take(10).collect(),
+        day(posted).into(),
     ]
     .map(|part| part.replace(['\n', '|'], " "))
     .join(" | ")
@@ -314,7 +318,9 @@ pub async fn ads(ads: Ads) -> Result<String> {
         };
         writeln!(out, "\n# {}", line(&job))?;
         if let Some(closed) = job["closed_at"].as_str() {
-            writeln!(out, "Closed since {}, do not suggest it.", closed.chars().take(10).collect::<String>())?;
+            writeln!(out, "Closed since {}, do not suggest it.", day(closed))?;
+        } else if let Some(listed) = job["last_seen"].as_str() {
+            writeln!(out, "Its source still listed it on {}", day(listed))?;
         }
         writeln!(out, "All places: {}", words(&job["locations"]).join(", "))?;
         if let Some(years) = job["experience_years"].as_u64() {

@@ -5,6 +5,7 @@ mod guide;
 mod jobs;
 mod mcp;
 mod person;
+mod plan;
 mod report;
 
 use anyhow::Result;

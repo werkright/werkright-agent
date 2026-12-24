@@ -1,7 +1,7 @@
 //! The agent's MCP server on stdio. Stdout carries the protocol, so nothing else may print there.
 
 use crate::flows::{self, Target};
-use crate::{account, doctor, guide, jobs, report};
+use crate::{account, doctor, guide, jobs, plan, report};
 use anyhow::Result;
 use reqwest::Method;
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -202,7 +202,39 @@ impl Agent {
     async fn job_apply(&self, params: Parameters<Apply>) -> Result<String, String> {
         let Apply { job, answers, files, dry_run } = params.0;
         let files = ready(files)?;
-        text(flows::run("apply", Target::of(&job), json!({ "job_url": null, "answers": answers, "files": files }), dry_run).await)
+        if !dry_run {
+            plan::admit_apply().await.map_err(|e| e.to_string())?;
+        }
+        let sent = flows::run("apply", Target::of(&job), json!({ "job_url": null, "answers": answers, "files": files }), dry_run).await;
+        if !dry_run && sent.is_ok() {
+            plan::count_apply().await;
+        }
+        text(sent)
+    }
+
+    #[tool(
+        name = "plan_status",
+        description = "The user's werkright plan: free or Pro, until when it is paid, whether it is cancelled, and what the free plan still allows today",
+        annotations(read_only_hint = true)
+    )]
+    async fn plan_status(&self) -> Result<String, String> {
+        text(plan::status().await)
+    }
+
+    #[tool(
+        name = "plan_subscribe",
+        description = "Prepares werkright Pro and returns the address of its payment page. Only when the user asks for it. It buys nothing: the user opens the page and pays there themselves"
+    )]
+    async fn plan_subscribe(&self) -> Result<String, String> {
+        text(plan::subscribe().await)
+    }
+
+    #[tool(
+        name = "plan_cancel",
+        description = "Cancels werkright Pro to the end of the paid month. Only after the user clearly said so in this chat. They can take it back in their settings until then"
+    )]
+    async fn plan_cancel(&self) -> Result<String, String> {
+        text(plan::cancel().await)
     }
 
     #[tool(

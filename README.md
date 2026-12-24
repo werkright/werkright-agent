@@ -30,6 +30,7 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 | `document_pdf` | turns the CV or letter your assistant wrote into a PDF, on your machine |
 | `job_questions` | what a job's application form asks, for a job by its number or page on werkright |
 | `job_apply` | fills the form and sends it after your approval, or stops before it as a dry run |
+| `plan_status`, `plan_subscribe`, `plan_cancel` | shows your werkright plan, opens its payment page, where only you can pay, and cancels it |
 | `report_problem` | offers you to report the last failed form, you read the text and press the button |
 | `site_sign_in`, `site_signed_in` | you sign in to a job site by hand, or the agent checks that you are |
 | `site_sign_up_questions`, `site_sign_up` | what a job site asks for a new account, then the filled form, you type the password, accept the terms and press register |
