@@ -1,7 +1,7 @@
 //! The agent's MCP server on stdio. Stdout carries the protocol, so nothing else may print there.
 
 use crate::flows::{self, Target};
-use crate::{account, doctor, report};
+use crate::{account, doctor, guide, jobs, report};
 use anyhow::Result;
 use reqwest::Method;
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -162,6 +162,34 @@ impl Agent {
         Json(doctor::diagnose())
     }
 
+    #[tool(
+        name = "guide",
+        description = "How to work on this well. Call it before you match jobs to the user (`matching`), improve or adapt a CV (`cv`) or write a cover letter (`letter`)",
+        annotations(read_only_hint = true)
+    )]
+    fn guide(&self, params: Parameters<guide::About>) -> String {
+        guide::text(params.0.topic).into()
+    }
+
+    #[tool(
+        name = "job_search",
+        description = "Searches open jobs and freelance projects in Germany, Austria, Switzerland and the UK, all professions, one line per job. Turn what the user says in their own words into job titles and filters. Send only those, never text from the CV, a name or contact details",
+        annotations(read_only_hint = true)
+    )]
+    async fn job_search(&self, params: Parameters<jobs::Search>) -> Result<String, String> {
+        jobs::search(params.0).await.map_err(|e| e.to_string())
+    }
+
+    #[tool(name = "job_get", description = "The full ads of up to five jobs, with their facts, page and address. Read an ad before you say how well it fits", annotations(read_only_hint = true))]
+    async fn job_get(&self, params: Parameters<jobs::Ads>) -> Result<String, String> {
+        jobs::ads(params.0).await.map_err(|e| e.to_string())
+    }
+
+    #[tool(name = "document_pdf", description = "Turns an HTML file on this machine into a PDF with the installed browser, for a CV or a letter. Nothing leaves the machine")]
+    async fn document_pdf(&self, params: Parameters<guide::Document>) -> Result<String, String> {
+        guide::pdf(params.0).await.map_err(|e| e.to_string())
+    }
+
     #[tool(name = "job_questions", description = "What a job's application form asks: one record per field with its id, label, kind, options and whether it is required. Sends nothing")]
     async fn job_questions(&self, params: Parameters<JobUrl>) -> Result<String, String> {
         text(flows::run("questions", Target::of(&params.0.job), json!({ "job_url": null }), false).await)
@@ -278,7 +306,10 @@ impl ServerHandler for Agent {
     }
 }
 
-const INSTRUCTIONS: &str = "werkright runs site flows in the user's own browser and keeps the user's application tracker on werkright.com, \
+const INSTRUCTIONS: &str = "werkright finds jobs, helps with CVs and letters, applies and keeps track. Before you match jobs, change a CV or write a letter \
+call guide and follow it. Find jobs with job_search and read them with job_get. The user's CV stays with you: never put its text, a name or contact details \
+into a search. Never invent a fact about the user. \
+werkright runs site flows in the user's own browser and keeps the user's application tracker on werkright.com, \
 which the user sees on the Applications page. Nothing is ever sent to a site without the user approving the exact text first. \
 To apply: read the form with job_questions, prepare the answers with the user and never invent one, then job_apply. The user approves on \
 a page that opens in their browser. After it was sent, save it with application_save. When a form does not work, ask the user whether to report it and call report_problem. Apply to one job at a time and only to jobs the user chose. \

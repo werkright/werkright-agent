@@ -1,6 +1,8 @@
 mod account;
 mod doctor;
 mod flows;
+mod guide;
+mod jobs;
 mod mcp;
 mod person;
 mod report;

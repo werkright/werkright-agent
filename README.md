@@ -25,6 +25,9 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 
 | Tool | What it does |
 |---|---|
+| `job_search`, `job_get` | finds open jobs by title and filters and reads the full ads |
+| `guide` | tells your assistant how to match jobs, improve a CV and write a letter without inventing anything |
+| `document_pdf` | turns the CV or letter your assistant wrote into a PDF, on your machine |
 | `job_questions` | what a job's application form asks, for a job by its number or page on werkright |
 | `job_apply` | fills the form and sends it after your approval, or stops before it as a dry run |
 | `report_problem` | offers you to report the last failed form, you read the text and press the button |
