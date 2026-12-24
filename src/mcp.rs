@@ -95,7 +95,8 @@ pub struct Sync {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SiteUrl {
-    /// Any address on the site, for example a job's page.
+    /// Any address on the site. Where every employer has accounts of its own (Workday, SuccessFactors), the job's number on
+    /// werkright or its page.
     pub url: String,
 }
 
@@ -124,7 +125,7 @@ pub struct Apply {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SiteForm {
-    /// Any address on the site. Where every employer has accounts of its own, the job's page there.
+    /// As for `site_profile`.
     pub url: String,
     /// Field id to the new value, for a choice one of its options, several options of a `multiple` field one per line, a
     /// date as 2027-02-01.
@@ -186,12 +187,12 @@ impl Agent {
 
     #[tool(name = "site_signed_in", description = "Whether the user is signed in to a job site in the werkright browser")]
     async fn site_signed_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
-        text(flows::run("signed_in", Target::Page(params.0.url), json!({ "job_url": null }), false).await)
+        text(flows::run("signed_in", Target::of(&params.0.url), json!({ "job_url": null }), false).await)
     }
 
     #[tool(name = "site_sign_in", description = "Opens a job site in the werkright browser so the user signs in there by hand. Never ask for their password. Waits up to 10 minutes")]
     async fn site_sign_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
-        text(flows::run("sign_in", Target::Page(params.0.url), json!({ "job_url": null }), false).await)
+        text(flows::run("sign_in", Target::of(&params.0.url), json!({ "job_url": null }), false).await)
     }
 
     #[tool(
@@ -199,7 +200,7 @@ impl Agent {
         description = "The user's own profile on a job site: one record per field with its id, label, kind, options and present value. Changes nothing. They have to be signed in there"
     )]
     async fn site_profile(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
-        text(flows::run("profile", Target::Page(params.0.url), json!({ "job_url": null }), false).await)
+        text(flows::run("profile", Target::of(&params.0.url), json!({ "job_url": null }), false).await)
     }
 
     #[tool(
@@ -208,12 +209,12 @@ impl Agent {
     )]
     async fn site_update_profile(&self, params: Parameters<SiteForm>) -> Result<String, String> {
         let SiteForm { url, values, files, dry_run } = params.0;
-        text(flows::run("update_profile", Target::Page(url), json!({ "job_url": null, "changes": values, "files": ready(files)? }), dry_run).await)
+        text(flows::run("update_profile", Target::of(&url), json!({ "job_url": null, "changes": values, "files": ready(files)? }), dry_run).await)
     }
 
     #[tool(name = "site_sign_up_questions", description = "What a job site asks to create an account: one record per field. Sends nothing. Only when the user has no account there")]
     async fn site_sign_up_questions(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
-        text(flows::run("sign_up_questions", Target::Page(params.0.url), json!({ "job_url": null }), false).await)
+        text(flows::run("sign_up_questions", Target::of(&params.0.url), json!({ "job_url": null }), false).await)
     }
 
     #[tool(
@@ -222,7 +223,7 @@ impl Agent {
     )]
     async fn site_sign_up(&self, params: Parameters<SiteForm>) -> Result<String, String> {
         let SiteForm { url, values, files, dry_run } = params.0;
-        text(flows::run("sign_up", Target::Page(url), json!({ "job_url": null, "answers": values, "files": ready(files)? }), dry_run).await)
+        text(flows::run("sign_up", Target::of(&url), json!({ "job_url": null, "answers": values, "files": ready(files)? }), dry_run).await)
     }
 
     #[tool(name = "applications_list", description = "The user's tracked applications and enquiries, the most recently changed first, each with its stage and newest step")]
@@ -281,7 +282,7 @@ const INSTRUCTIONS: &str = "werkright runs site flows in the user's own browser 
 which the user sees on the Applications page. Nothing is ever sent to a site without the user approving the exact text first. \
 To apply: read the form with job_questions, prepare the answers with the user and never invent one, then job_apply. The user approves on \
 a page that opens in their browser. After it was sent, save it with application_save. When a form does not work, ask the user whether to report it and call report_problem. Apply to one job at a time and only to jobs the user chose. \
-A site that needs an account: site_signed_in, then site_sign_in, or site_sign_up only when the user wants a new account there. \
+A site that needs an account, for an employer's own accounts give the job's number: site_signed_in, then site_sign_in, or site_sign_up only when the user wants a new account there. \
 To keep a profile current: site_profile, agree the changes with the user, then site_update_profile with only those. \
 To track progress from mail: list the applications, search the user's mailbox for mail from each company or site, and add one step per \
 relevant mail with its Message-ID (message_in for a reply, interview for an invitation, offer, rejected, received for a new enquiry). \
