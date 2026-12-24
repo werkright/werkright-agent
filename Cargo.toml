@@ -27,6 +27,6 @@ serde = { version = "1", features = ["derive"] }
 # The approval page lists the values in the form's order.
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
-sitedriver = { git = "https://github.com/werkright/sitedriver", rev = "9c6561a9071d6b37ae208d97a25d5fe158f3eeb4" }
+sitedriver = { git = "https://github.com/werkright/sitedriver", rev = "4527b01ff169bbfae12c056cb56dd69f01f7ead0" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "net", "io-util", "time"] }

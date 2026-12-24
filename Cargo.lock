@@ -3339,7 +3339,7 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 [[package]]
 name = "sitedriver"
 version = "0.1.0"
-source = "git+https://github.com/werkright/sitedriver?rev=9c6561a9071d6b37ae208d97a25d5fe158f3eeb4#9c6561a9071d6b37ae208d97a25d5fe158f3eeb4"
+source = "git+https://github.com/werkright/sitedriver?rev=4527b01ff169bbfae12c056cb56dd69f01f7ead0#4527b01ff169bbfae12c056cb56dd69f01f7ead0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3369,7 +3369,7 @@ dependencies = [
 [[package]]
 name = "sitedriver-browser"
 version = "0.1.0"
-source = "git+https://github.com/werkright/sitedriver?rev=9c6561a9071d6b37ae208d97a25d5fe158f3eeb4#9c6561a9071d6b37ae208d97a25d5fe158f3eeb4"
+source = "git+https://github.com/werkright/sitedriver?rev=4527b01ff169bbfae12c056cb56dd69f01f7ead0#4527b01ff169bbfae12c056cb56dd69f01f7ead0"
 dependencies = [
  "anyhow",
  "chromey",
