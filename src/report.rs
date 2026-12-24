@@ -73,7 +73,7 @@ fn words(text: &str) -> Vec<String> {
 /// of a longer text, and all addresses, mail addresses, paths and longer numbers.
 fn scrub(message: &str, input: &Value) -> String {
     let mut hidden: HashSet<Vec<String>> = HashSet::new();
-    let given = ["answers", "files"].iter().flat_map(|key| input[*key].as_object().into_iter().flatten()).filter_map(|(_, v)| v.as_str());
+    let given = ["answers", "changes", "files"].iter().flat_map(|key| input[*key].as_object().into_iter().flatten()).filter_map(|(_, v)| v.as_str());
     let home = dirs::home_dir().and_then(|h| Some(h.file_name()?.to_string_lossy().into_owned()));
     for value in given.map(str::to_string).chain(home) {
         let words = words(&value);

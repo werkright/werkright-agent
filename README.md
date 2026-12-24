@@ -29,9 +29,11 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 | `job_apply` | fills the form and sends it after your approval, or stops before it as a dry run |
 | `report_problem` | offers you to report the last failed form, you read the text and press the button |
 | `site_sign_in`, `site_signed_in` | you sign in to a job site by hand, or the agent checks that you are |
+| `site_sign_up_questions`, `site_sign_up` | what a job site asks for a new account, then the filled form, you type the password, accept the terms and press register |
+| `site_profile`, `site_update_profile` | reads your profile on a job site and changes the fields you approve, old and new value side by side |
 | `applications_list`, `application_get`, `application_save`, `application_add_events`, `applications_sync` | your application tracker on werkright.com |
 | `status` | versions and what this machine is missing |
 
-It fills in the forms of Personio, Teamtailor, Recruitee, Greenhouse, Ashby, Lever, JOIN, softgarden, onlyfy, SmartRecruiters, rexx systems, Workable, d.vinci, BambooHR, Pinpoint, Talos360, HR4YOU and Coveto, and those of several freelance agencies. Setup for each system is on [werkright.com](https://werkright.com/en/get-agent). Reading your profile from a site is next.
+It fills in the forms of Personio, Teamtailor, Recruitee, Greenhouse, Ashby, Lever, JOIN, softgarden, onlyfy, SmartRecruiters, rexx systems, Workable, d.vinci, BambooHR, Pinpoint, Talos360, HR4YOU and Coveto, and those of several freelance agencies. Setup for each system is on [werkright.com](https://werkright.com/en/get-agent). Accounts and profiles work on JOIN and on several job boards and freelance agencies.
 
 AGPL-3.0-only.
