@@ -1,6 +1,6 @@
 [package]
 name = "werkright-agent"
-version = "0.1.13"
+version = "0.1.14"
 edition = "2024"
 license = "AGPL-3.0-only"
 description = "The werkright agent: a CLI and MCP server that runs werkright site flows in the user's own browser, with approval before anything is sent"

@@ -25,7 +25,7 @@ pub struct ApplicationInput {
     pub job_id: Option<i64>,
     /// `outbound` when the user applied, `inbound` when an employer or recruiter approached them.
     pub direction: Option<String>,
-    /// received, applied, in_contact, interviewing, offer, accepted, rejected, withdrawn or archived. Usually left out:
+    /// draft (prepared, nothing sent), received, applied, in_contact, interviewing, offer, accepted, rejected, withdrawn or archived. Usually left out:
     /// the newest event sets it.
     pub status: Option<String>,
     pub title: Option<String>,
@@ -48,7 +48,7 @@ pub struct ApplicationInput {
 pub struct EventInput {
     /// RFC 3339 time with offset, for a mail its Date header.
     pub at: String,
-    /// received, applied, message_in, message_out, interview, offer, accepted, rejected, withdrawn or note.
+    /// draft, received, applied, message_in, message_out, interview, offer, accepted, rejected, withdrawn or note.
     pub kind: String,
     /// One or two plain sentences on what happened, no mail quotes and no personal data beyond what the user needs.
     #[serde(default)]
@@ -157,7 +157,7 @@ fn text(result: Result<Value>) -> Result<String, String> {
 
 #[tool_router]
 impl Agent {
-    #[tool(name = "status", description = "Agent and engine versions, and whether a browser and the werkright account are set up on this machine")]
+    #[tool(name = "status", description = "Agent and engine versions, and whether a browser and the werkright account are set up on this machine", annotations(read_only_hint = true))]
     fn status(&self) -> Json<doctor::Report> {
         Json(doctor::diagnose())
     }
@@ -190,7 +190,7 @@ impl Agent {
         guide::pdf(params.0).await.map_err(|e| e.to_string())
     }
 
-    #[tool(name = "job_questions", description = "What a job's application form asks: one record per field with its id, label, kind, options and whether it is required. Sends nothing")]
+    #[tool(name = "job_questions", description = "What a job's application form asks: one record per field with its id, label, kind, options and whether it is required. Sends nothing", annotations(read_only_hint = true))]
     async fn job_questions(&self, params: Parameters<JobUrl>) -> Result<String, String> {
         text(flows::run("questions", Target::of(&params.0.job), json!({ "job_url": null }), false).await)
     }
@@ -245,7 +245,7 @@ impl Agent {
         text(report::offer().await)
     }
 
-    #[tool(name = "site_signed_in", description = "Whether the user is signed in to a job site in the werkright browser")]
+    #[tool(name = "site_signed_in", description = "Whether the user is signed in to a job site in the werkright browser", annotations(read_only_hint = true))]
     async fn site_signed_in(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
         text(flows::run("signed_in", Target::of(&params.0.url), json!({ "job_url": null }), false).await)
     }
@@ -257,7 +257,8 @@ impl Agent {
 
     #[tool(
         name = "site_profile",
-        description = "The user's own profile on a job site: one record per field with its id, label, kind, options and present value. Changes nothing. They have to be signed in there"
+        description = "The user's own profile on a job site: one record per field with its id, label, kind, options and present value. Changes nothing. They have to be signed in there",
+        annotations(read_only_hint = true)
     )]
     async fn site_profile(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
         text(flows::run("profile", Target::of(&params.0.url), json!({ "job_url": null }), false).await)
@@ -272,7 +273,7 @@ impl Agent {
         text(flows::run("update_profile", Target::of(&url), json!({ "job_url": null, "changes": values, "files": ready(files)? }), dry_run).await)
     }
 
-    #[tool(name = "site_sign_up_questions", description = "What a job site asks to create an account: one record per field. Sends nothing. Only when the user has no account there")]
+    #[tool(name = "site_sign_up_questions", description = "What a job site asks to create an account: one record per field. Sends nothing. Only when the user has no account there", annotations(read_only_hint = true))]
     async fn site_sign_up_questions(&self, params: Parameters<SiteUrl>) -> Result<String, String> {
         text(flows::run("sign_up_questions", Target::of(&params.0.url), json!({ "job_url": null }), false).await)
     }
@@ -286,12 +287,12 @@ impl Agent {
         text(flows::run("sign_up", Target::of(&url), json!({ "job_url": null, "answers": values, "files": ready(files)? }), dry_run).await)
     }
 
-    #[tool(name = "applications_list", description = "The user's tracked applications and enquiries, the most recently changed first, each with its stage and newest step")]
+    #[tool(name = "applications_list", description = "The user's tracked applications and enquiries, the one with the newest step first, each with its stage and newest step", annotations(read_only_hint = true))]
     async fn applications_list(&self) -> Result<String, String> {
         text(account::call(Method::GET, "/applications", None).await)
     }
 
-    #[tool(name = "application_get", description = "One application with all its steps, oldest first")]
+    #[tool(name = "application_get", description = "One application with all its steps, oldest first", annotations(read_only_hint = true))]
     async fn application_get(&self, params: Parameters<Id>) -> Result<String, String> {
         text(account::call(Method::GET, &format!("/applications/{}", params.0.id), None).await)
     }
@@ -339,12 +340,12 @@ impl ServerHandler for Agent {
 }
 
 const INSTRUCTIONS: &str = "werkright finds jobs, helps with CVs and letters, applies and keeps track. Before you match jobs, change a CV or write a letter \
-call guide and follow it. Find jobs with job_search and read them with job_get. The user's CV stays with you: never put its text, a name or contact details \
+call guide and follow it. Find jobs with job_search and read them with job_get, it leaves out jobs the user tracks already. The user's CV stays with you: never put its text, a name or contact details \
 into a search. Never invent a fact about the user. \
 werkright runs site flows in the user's own browser and keeps the user's application tracker on werkright.com, \
 which the user sees on the Applications page. Nothing is ever sent to a site without the user approving the exact text first. \
 To apply: read the form with job_questions, prepare the answers with the user and never invent one, then job_apply. The user approves on \
-a page that opens in their browser. After it was sent, save it with application_save. When a form does not work, ask the user whether to report it and call report_problem. Apply to one job at a time and only to jobs the user chose. \
+a page that opens in their browser. After it was sent, save it with application_save, or add the step applied when it is tracked as a draft already. An application prepared but not sent is saved with the status draft. When a form does not work, ask the user whether to report it and call report_problem. Apply to one job at a time and only to jobs the user chose. \
 A site that needs an account, for an employer's own accounts give the job's number: site_signed_in, then site_sign_in, or site_sign_up only when the user wants a new account there. \
 To keep a profile current: site_profile, agree the changes with the user, then site_update_profile with only those. \
 To track progress from mail: list the applications, search the user's mailbox for mail from each company or site, and add one step per \

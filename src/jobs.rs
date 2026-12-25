@@ -150,10 +150,15 @@ pub enum Field {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Search {
-    /// One to eight searches in one call, merged without duplicates. Each holds a job title of one to three words, every
-    /// word must appear in the ad's title or company. `Krankenpfleger OR Pflegefachkraft` finds either, `-Leitung` leaves
-    /// a word out. Never a whole sentence and nothing from the user's CV beyond titles and skills.
+    /// One to eight searches in one call, merged without duplicates. Each is one job title or skill of one to three words,
+    /// for example `["Krankenpfleger", "Pflegefachkraft"]`. Every word must appear somewhere in the ad, ads with the words in
+    /// the title come first. No operators needed. `"a phrase"` in quotes and `OR` between whole titles work. Never a whole
+    /// sentence and nothing from the user's CV beyond titles and skills.
     pub queries: Vec<String>,
+    /// Words or phrases no ad may contain, for every search. The whole ad is searched, so leave out only what would never stand in
+    /// a fitting ad.
+    #[serde(default)]
+    pub without: Vec<String>,
     /// All four markets when empty.
     #[serde(default)]
     pub countries: Vec<Country>,
@@ -161,8 +166,11 @@ pub struct Search {
     /// `Bayern` for Munich.
     #[serde(default)]
     pub regions: Vec<String>,
-    /// Many ads do not say it, they are left out with this filter.
+    /// More than a quarter of the ads do not say it, they are left out with this filter.
     pub workplace: Option<Workplace>,
+    /// With `workplace`, also the ads that do not say it, marked as such. Read them with `job_get`, the text often tells.
+    #[serde(default)]
+    pub workplace_not_stated: bool,
     #[serde(default)]
     pub contracts: Vec<Contract>,
     pub hours: Option<Hours>,
@@ -179,6 +187,9 @@ pub struct Search {
     /// Job numbers the user has seen already.
     #[serde(default)]
     pub exclude: Vec<i64>,
+    /// Also the jobs in the user's application tracker, left out otherwise.
+    #[serde(default)]
+    pub tracked: bool,
     /// Jobs per page over all queries, 20 when left out, at most 50.
     pub limit: Option<usize>,
     /// From 1.
@@ -205,6 +216,41 @@ fn list<T: Serialize>(values: &[T]) -> Result<String> {
     Ok(names.join(","))
 }
 
+async fn page(params: &[(&str, &str)]) -> Result<Value> {
+    let url = reqwest::Url::parse_with_params("http://localhost/jobs", params)?;
+    account::call(Method::GET, &format!("/jobs?{}", url.query().unwrap_or_default()), None).await
+}
+
+/// For a search without a hit, what each filter alone keeps out.
+async fn without_one(params: &[(&str, &str)]) -> Result<String> {
+    const FILTERS: [(&str, &str); 9] = [
+        ("country", "countries"),
+        ("region", "regions"),
+        ("workplace", "workplace"),
+        ("contract", "contracts"),
+        ("time", "hours"),
+        ("level", "levels"),
+        ("field", "fields"),
+        ("pay", "min_pay"),
+        ("posted", "posted_within_days"),
+    ];
+    let mut freed = Vec::new();
+    for (key, name) in FILTERS {
+        if params.iter().any(|(k, _)| *k == key) {
+            let rest: Vec<_> = params.iter().copied().filter(|(k, _)| *k != key && *k != "offset").collect();
+            let n = page(&rest).await?["total"].as_u64().unwrap_or(0);
+            if n > 0 {
+                freed.push((n, name));
+            }
+        }
+    }
+    freed.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(match freed.as_slice() {
+        [] => ", try fewer or other words or drop several filters".into(),
+        all => format!(". One filter less finds {}", all.iter().take(3).map(|(n, name)| format!("{n} without {name}")).collect::<Vec<_>>().join(", ")),
+    })
+}
+
 pub async fn search(s: Search) -> Result<String> {
     let queries: Vec<&str> = s.queries.iter().map(|q| q.trim()).filter(|q| !q.is_empty()).collect();
     if queries.is_empty() || queries.len() > QUERIES {
@@ -216,6 +262,8 @@ pub async fn search(s: Search) -> Result<String> {
         ("country", list(&s.countries)?),
         ("region", regions.join(",")),
         ("workplace", list(s.workplace.as_slice())?),
+        ("workplace_unstated", if s.workplace.is_some() && s.workplace_not_stated { "true".into() } else { String::new() }),
+        ("tracked", if s.tracked { "true".into() } else { String::new() }),
         ("contract", list(&s.contracts)?),
         ("time", list(s.hours.as_slice())?),
         ("level", list(&s.levels)?),
@@ -225,19 +273,24 @@ pub async fn search(s: Search) -> Result<String> {
         ("limit", each.to_string()),
         ("offset", (s.page.unwrap_or(1).saturating_sub(1) * each).to_string()),
     ];
+    let without: String = s.without.iter().map(|w| w.replace('"', " ")).filter(|w| !w.trim().is_empty()).map(|w| format!(" -\"{}\"", w.trim())).collect();
     let mut out = String::new();
     let mut found = Vec::new();
     for q in queries {
-        let params = filters.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (*k, v.as_str())).chain([("q", q)]);
-        let url = reqwest::Url::parse_with_params("http://localhost/jobs", params)?;
-        let page = account::call(Method::GET, &format!("/jobs?{}", url.query().unwrap_or_default()), None).await?;
+        let words = format!("{q}{without}");
+        let filters: Vec<(&str, &str)> = filters.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (*k, v.as_str())).chain([("q", words.as_str())]).collect();
+        let page = page(&filters).await?;
         let total = page["total"].as_u64().unwrap_or(0);
         let hint = match total {
-            0 => ", try fewer or other words or drop a filter",
-            501.. => ", add a filter",
-            _ => "",
+            0 => without_one(&filters).await?,
+            501.. => ", add a filter".into(),
+            _ => String::new(),
         };
-        writeln!(out, "{q}: {total}{} open jobs{hint}", if page["capped"] == true { "+" } else { "" })?;
+        let tracked = match page["left_out"].as_u64().unwrap_or(0) {
+            0 => String::new(),
+            n => format!(", {n} hidden, already in the user's application tracker"),
+        };
+        writeln!(out, "{q}: {total}{} open jobs{tracked}{hint}", if page["capped"] == true { "+" } else { "" })?;
         found.push(page["jobs"].as_array().cloned().unwrap_or_default());
     }
     let mut rows = String::new();
@@ -249,7 +302,7 @@ pub async fn search(s: Search) -> Result<String> {
             if job["id"].as_i64().is_none_or(|id| seen.contains(&id)) || !seen.insert(lead) {
                 continue;
             }
-            writeln!(rows, "{}", line(job))?;
+            writeln!(rows, "{}", line(job, s.workplace.is_some()))?;
         }
     }
     if !rows.is_empty() {
@@ -266,15 +319,16 @@ fn words(values: &Value) -> Vec<&str> {
     values.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
 }
 
-/// A job in one line of facts.
-fn line(job: &Value) -> String {
+/// A job in one line of facts, a missing workplace named when it was asked for.
+fn line(job: &Value, name_workplace: bool) -> String {
     let places = words(&job["locations"]);
     let more = places.len().saturating_sub(2) as u64 + job["more_places"].as_u64().unwrap_or(0);
     let mut place = places.iter().take(2).copied().collect::<Vec<_>>().join(", ");
     if more > 0 {
         place.push_str(&format!(" and {more} more"));
     }
-    let facts: Vec<&str> = ["workplace", "contract", "working_time", "seniority"].iter().filter_map(|k| job[*k].as_str()).collect();
+    let workplace = job["workplace"].as_str().or(name_workplace.then_some("workplace not stated"));
+    let facts: Vec<&str> = workplace.into_iter().chain(["contract", "working_time", "seniority"].iter().filter_map(|k| job[*k].as_str())).collect();
     let posted = job["posted_at"].as_str().or(job["first_seen"].as_str()).unwrap_or_default();
     [
         job["id"].to_string(),
@@ -316,7 +370,7 @@ pub async fn ads(ads: Ads) -> Result<String> {
             writeln!(out, "\n# {id} is no job on werkright")?;
             continue;
         };
-        writeln!(out, "\n# {}", line(&job))?;
+        writeln!(out, "\n# {}", line(&job, true))?;
         if let Some(closed) = job["closed_at"].as_str() {
             writeln!(out, "Closed since {}, do not suggest it.", day(closed))?;
         } else if let Some(listed) = job["last_seen"].as_str() {
