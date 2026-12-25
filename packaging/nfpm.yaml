@@ -8,6 +8,7 @@ description: |
 homepage: https://werkright.com
 license: AGPL-3.0-only
 contents:
-  - src: target/release/werkright
+  - src: ${BIN}/werkright
     dst: /usr/bin/werkright
+    expand: true
     file_info: { mode: 0755 }

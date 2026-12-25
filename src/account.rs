@@ -1,6 +1,7 @@
 //! The user's werkright account: sign in with OAuth code and PKCE to a loopback address (RFC 8252), the token in a
 //! file only the user can read, and calls to the account through the website's agent routes.
 
+use crate::texts::texts;
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -76,9 +77,9 @@ pub async fn login() -> Result<()> {
         .append_pair("redirect_uri", &redirect)
         .append_pair("state", &state)
         .append_pair("name", &name);
-    eprintln!("Approve this agent in your browser:\n{url}");
+    eprintln!("{}\n{url}", texts().login);
     if open::that(url.as_str()).is_err() {
-        eprintln!("Open the link above yourself.");
+        eprintln!("{}", texts().login_by_hand);
     }
     let code = tokio::time::timeout(LOGIN_WAIT, callback(&listener, &state)).await.map_err(|_| anyhow!("no approval within 5 minutes"))??;
     let answer: Value = reqwest::Client::new()
@@ -91,14 +92,13 @@ pub async fn login() -> Result<()> {
         .await?;
     let token = answer["access_token"].as_str().context("no access_token in the answer")?;
     save_token(token)?;
-    eprintln!("Signed in. The token is in {}", token_file()?.display());
+    eprintln!("{} {}", texts().signed_in, token_file()?.display());
     Ok(())
 }
 
 /// The website's language for the approval page, German for a German system.
 pub fn locale() -> &'static str {
-    let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).unwrap_or_default();
-    if lang.starts_with("de") { "de" } else { "en" }
+    if sys_locale::get_locale().is_some_and(|l| l.starts_with("de")) { "de" } else { "en" }
 }
 
 /// Answers the browser's redirect and returns the code once the state matches.
@@ -114,8 +114,8 @@ async fn callback(listener: &TcpListener, state: &str) -> Result<String> {
         let ok = url.path() == "/callback" && param("state").as_deref() == Some(state);
         let declined = ok && param("error").is_some();
         let body = match (ok, declined) {
-            (_, true) => "The agent was not connected. You can close this tab.",
-            (true, _) => "werkright agent connected. You can close this tab.",
+            (_, true) => texts().not_connected,
+            (true, _) => texts().connected,
             _ => "Unexpected request.",
         };
         let response = format!("HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());

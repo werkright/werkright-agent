@@ -3,6 +3,11 @@
 use crate::account::locale;
 
 pub struct Texts {
+    pub login: &'static str,
+    pub login_by_hand: &'static str,
+    pub signed_in: &'static str,
+    pub connected: &'static str,
+    pub not_connected: &'static str,
     pub thanks: &'static str,
     pub in_browser: &'static str,
     pub done: &'static str,
@@ -32,6 +37,11 @@ pub fn texts() -> &'static Texts {
 }
 
 const DE: Texts = Texts {
+    login: "Bestätige den Agent in deinem Browser:",
+    login_by_hand: "Öffne den Link oben selbst.",
+    signed_in: "Angemeldet. Das Token liegt in",
+    connected: "Der werkright-Agent ist verbunden. Du kannst diesen Tab schließen.",
+    not_connected: "Der Agent wurde nicht verbunden. Du kannst diesen Tab schließen.",
     thanks: "Danke. Du kannst diesen Tab schließen.",
     in_browser: "Mach das im Browserfenster von werkright, dann hier weiter.",
     done: "Erledigt, weiter",
@@ -57,6 +67,11 @@ const DE: Texts = Texts {
 };
 
 const EN: Texts = Texts {
+    login: "Approve this agent in your browser:",
+    login_by_hand: "Open the link above yourself.",
+    signed_in: "Signed in. The token is in",
+    connected: "The werkright agent is connected. You can close this tab.",
+    not_connected: "The agent was not connected. You can close this tab.",
     thanks: "Thank you. You can close this tab.",
     in_browser: "Do this in the werkright browser window, then continue here.",
     done: "Done, continue",
