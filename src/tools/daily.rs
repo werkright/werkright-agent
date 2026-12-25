@@ -2,8 +2,9 @@
 //! the jobs already shown, the reports and the steps found in mail stay in the agent's folder on this machine.
 
 use crate::account;
+use crate::tools::applications::{day, kinds, named, tracked};
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{DateTime, Local, NaiveDate, Utc};
+use chrono::{DateTime, Local, Utc};
 use reqwest::Method;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -153,38 +154,6 @@ pub fn save_profile(profile: Profile) -> Result<String> {
     }
     std::fs::write(&path, profile.text)?;
     Ok(format!("Saved on this machine as {}, the user can edit it there", path.display()))
-}
-
-fn kinds(a: &Value) -> impl Iterator<Item = (&str, &Value)> {
-    a["timeline"].as_array().into_iter().flatten().map(|e| (e["kind"].as_str().unwrap_or_default(), e))
-}
-
-fn day(time: &str) -> Option<NaiveDate> {
-    time.get(..10)?.parse().ok()
-}
-
-/// One application in a line: id, title, company, where, contract.
-fn named(a: &Value) -> String {
-    let text = |key: &str| a[key].as_str().unwrap_or_default();
-    let place = [text("source"), text("contract")].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
-    format!("{} | {} | {} | {place}", a["id"], text("title"), a["company"].as_str().unwrap_or("company not named")).replace('\n', " ")
-}
-
-async fn tracked() -> Result<Vec<Value>> {
-    match account::call(Method::GET, "/applications", None).await? {
-        Value::Array(all) => Ok(all),
-        _ => bail!("the tracker gave no list"),
-    }
-}
-
-/// The whole tracker as text, its JSON with every step is too long for an assistant to read.
-pub async fn list() -> Result<String> {
-    let mut out = String::from("id | title | company | where, contract | stage | applied | newest step\n");
-    for a in tracked().await? {
-        let step = kinds(&a).filter(|(k, _)| *k != "note").last().map(|(k, e)| format!("{k} {}", e["at"].as_str().and_then(|t| t.get(..10)).unwrap_or_default()));
-        writeln!(out, "{} | {} | {} | {}", named(&a), a["status"].as_str().unwrap_or_default(), a["applied_at"].as_str().unwrap_or("-"), step.as_deref().unwrap_or("-"))?;
-    }
-    Ok(out)
 }
 
 pub async fn start(start: Start) -> Result<String> {

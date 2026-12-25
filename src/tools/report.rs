@@ -1,8 +1,8 @@
 //! A failed form run the user may report to werkright. The report is made on this machine without the user's answers,
 //! shown to them word for word, and sent only when they press the button.
 
-use crate::person::{self, say};
-use crate::{account, doctor};
+use crate::texts::texts;
+use crate::{account, browser};
 use anyhow::{Result, bail};
 use reqwest::Method;
 use serde::Serialize;
@@ -55,7 +55,7 @@ pub fn keep(failed: &Failed) {
         message: scrub(failed.message, failed.input),
         agent: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
-        browser: doctor::browser().and_then(|p| Some(p.file_stem()?.to_string_lossy().into_owned())).unwrap_or_default(),
+        browser: browser::installed().and_then(|p| Some(p.file_stem()?.to_string_lossy().into_owned())).unwrap_or_default(),
     };
     *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(report);
 }
@@ -164,22 +164,19 @@ pub async fn offer() -> Result<Value> {
         bail!("no failed run to report since the agent started");
     };
     let shown = json!({
-        say("Website", "Site"): report.site,
-        say("Version der Anleitung", "Version of the instructions"): report.revision,
-        say("Schritt", "Step"): report.flow,
-        say("Seite", "Page"): report.page,
-        say("Art des Fehlers", "Kind of error"): report.kind,
-        say("Meldung", "Message"): report.message,
-        say("Version des Agents", "Agent version"): report.agent,
-        say("Betriebssystem", "Operating system"): report.os,
+        texts().site: report.site,
+        texts().instructions: report.revision,
+        texts().step: report.flow,
+        texts().page: report.page,
+        texts().kind: report.kind,
+        texts().message: report.message,
+        texts().agent: report.agent,
+        texts().system: report.os,
         "Browser": report.browser,
     });
-    let title = format!("{} {}", say("Fehler melden bei", "Report a problem with"), report.site);
-    let note = say(
-        "Genau das geht an werkright, sobald du zustimmst. Deine Antworten und Dateien sind nicht dabei. Lies den Text trotzdem kurz durch.",
-        "Exactly this goes to werkright once you agree. Your answers and files are not part of it. Still read the text before you send it.",
-    );
-    if !person::confirm(&title, note, &shown, say("Bericht senden", "Send report"), say("Nicht senden", "Do not send")).await.map_err(anyhow::Error::msg)? {
+    let title = format!("{} {}", texts().report_for, report.site);
+    let note = texts().report_note;
+    if !browser::approval::confirm(&title, note, &shown, texts().report_send, texts().report_keep).await.map_err(anyhow::Error::msg)? {
         return Ok(json!({ "result": "the user did not send the report" }));
     }
     account::call(Method::POST, "/flow-reports", Some(serde_json::to_value(&report)?)).await?;

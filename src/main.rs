@@ -1,16 +1,12 @@
 mod account;
-mod daily;
-mod doctor;
-mod flows;
-mod guide;
-mod jobs;
+mod browser;
 mod mcp;
-mod person;
-mod plan;
-mod report;
+mod texts;
+mod tools;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use tools::{daily, status};
 
 #[derive(Parser)]
 #[command(name = "werkright", version, about = "Runs werkright site flows in your own browser, nothing is sent without your approval")]
@@ -23,10 +19,8 @@ struct Cli {
 enum Cmd {
     /// Serve the agent's tools over MCP on stdio, for AI assistants that start it as a subprocess.
     Mcp,
-    /// Show the agent and engine versions and what this machine is missing.
+    /// Show the versions and check this machine for what the agent needs, exits non zero when something is missing.
     Status,
-    /// Check this machine for what the agent needs, exits non zero when something is missing.
-    Doctor,
     /// Show the last daily run, exits non zero when none finished in the last day.
     Daily,
     /// Connect this agent to your werkright account: approve it in the browser once.
@@ -39,10 +33,6 @@ enum Cmd {
 async fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Mcp => mcp::serve().await,
-        Cmd::Status => {
-            println!("{}", serde_json::to_string_pretty(&doctor::diagnose())?);
-            Ok(())
-        }
         Cmd::Daily => {
             if !daily::check()? {
                 std::process::exit(1);
@@ -51,8 +41,9 @@ async fn main() -> Result<()> {
         }
         Cmd::Login => account::login().await,
         Cmd::Logout => account::logout(),
-        Cmd::Doctor => {
-            let report = doctor::diagnose();
+        Cmd::Status => {
+            let report = status::diagnose();
+            println!("werkright agent {}, site format {}", report.agent, report.spec_format);
             for check in &report.checks {
                 println!("{} {}: {}", if check.ok { "ok  " } else { "miss" }, check.name, check.detail);
             }

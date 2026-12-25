@@ -1,48 +1,12 @@
-//! What the agent needs on this machine: a Chromium browser and the werkright account.
+//! The browser on this machine, the site flows that run in it and the page where the person approves.
 
-use schemars::JsonSchema;
-use serde::Serialize;
+pub mod approval;
+pub mod flows;
+
 use std::path::PathBuf;
 
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct Report {
-    pub agent: String,
-    /// The site spec format this agent's engine runs.
-    pub spec_format: String,
-    pub checks: Vec<Check>,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct Check {
-    pub name: String,
-    pub ok: bool,
-    pub detail: String,
-}
-
-pub fn diagnose() -> Report {
-    Report {
-        agent: env!("CARGO_PKG_VERSION").into(),
-        spec_format: sitedriver::FORMAT.into(),
-        checks: vec![chrome(), account()],
-    }
-}
-
-fn account() -> Check {
-    let ok = crate::account::signed_in();
-    Check { name: "account".into(), ok, detail: if ok { "signed in".into() } else { "not signed in, run `werkright login`".into() } }
-}
-
-fn chrome() -> Check {
-    let found = browser();
-    Check {
-        name: "browser".into(),
-        ok: found.is_some(),
-        detail: found.map_or("no Chrome, Edge, Brave or Chromium found, the agent runs one with a profile of its own".into(), |p| p.display().to_string()),
-    }
-}
-
 /// The installed browser the agent runs, Chrome first.
-pub fn browser() -> Option<PathBuf> {
+pub fn installed() -> Option<PathBuf> {
     candidates().into_iter().find(|p| p.exists())
 }
 

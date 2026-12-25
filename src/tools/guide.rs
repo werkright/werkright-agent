@@ -1,6 +1,6 @@
 //! Written help for the user's AI assistant, and the PDF of what it wrote.
 
-use crate::doctor;
+use crate::browser;
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -36,10 +36,10 @@ pub struct Document {
 
 pub fn text(topic: Topic) -> &'static str {
     match topic {
-        Topic::Matching => include_str!("../guide/matching.md"),
-        Topic::Cv => include_str!("../guide/cv.md"),
-        Topic::Letter => include_str!("../guide/letter.md"),
-        Topic::Daily => include_str!("../guide/daily.md"),
+        Topic::Matching => include_str!("../../guide/matching.md"),
+        Topic::Cv => include_str!("../../guide/cv.md"),
+        Topic::Letter => include_str!("../../guide/letter.md"),
+        Topic::Daily => include_str!("../../guide/daily.md"),
     }
 }
 
@@ -51,7 +51,7 @@ pub async fn pdf(document: Document) -> Result<String> {
     ensure!(pdf.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")), "the file to write has to end in .pdf");
     ensure!(!pdf.exists(), "{} exists already, choose another name", pdf.display());
     let page = reqwest::Url::from_file_path(&html).ok().context("not a path a browser can open")?;
-    let browser = doctor::browser().context("no Chrome, Edge, Brave or Chromium found on this machine")?;
+    let browser = browser::installed().context("no Chrome, Edge, Brave or Chromium found on this machine")?;
     let profile = tempfile::tempdir()?;
     let mut command = tokio::process::Command::new(browser);
     command

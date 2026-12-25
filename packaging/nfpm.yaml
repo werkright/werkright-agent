@@ -1,0 +1,13 @@
+name: werkright
+version: ${VERSION}
+arch: ${ARCH}
+maintainer: 0-don <0-don@users.noreply.github.com>
+description: |
+  Connects your own AI assistant to werkright
+  A CLI and MCP server that finds jobs, fills application forms in your own browser and sends nothing without your approval.
+homepage: https://werkright.com
+license: AGPL-3.0-only
+contents:
+  - src: target/release/werkright
+    dst: /usr/bin/werkright
+    file_info: { mode: 0755 }

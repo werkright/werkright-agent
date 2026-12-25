@@ -2,6 +2,7 @@
 //! with every MCP client. No tool answers for them, and the page's address is only printed when no browser opens.
 
 use crate::account::{locale, random};
+use crate::texts::texts;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::Value;
@@ -23,10 +24,6 @@ pub struct Person {
     pub approved: Cell<bool>,
     /// Set when they cancelled or declined, which is no fault of the flow.
     pub refused: Cell<bool>,
-}
-
-pub fn say(de: &'static str, en: &'static str) -> &'static str {
-    if locale() == "de" { de } else { en }
 }
 
 fn escape(s: &str) -> String {
@@ -62,7 +59,7 @@ async fn ask(title: &str, body: &str, yes: &str, no: &str, wait: Duration) -> Re
     let form = page(&format!(
         "{body}<form method=\"post\"><button formaction=\"/{secret}/yes\">{yes}</button><button class=\"no\" formaction=\"/{secret}/no\">{no}</button></form>"
     ));
-    let thanks = page(&format!("<p>{}</p>", say("Danke. Du kannst diesen Tab schließen.", "Thank you. You can close this tab.")));
+    let thanks = page(&format!("<p>{}</p>", texts().thanks));
     if open::that(&url).is_err() {
         eprintln!("Open this page to answer: {url}");
     }
@@ -108,9 +105,9 @@ pub async fn confirm(title: &str, note: &str, fields: &Value, yes: &str, no: &st
 impl Human for Person {
     fn handoff<'a>(&'a self, _kind: &'a str, message: &'a str, timeout: Duration) -> LocalFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            let hint = say("Mach das im Browserfenster von werkright, dann hier weiter.", "Do this in the werkright browser window, then continue here.");
+            let hint = texts().in_browser;
             let body = format!("<p>{}</p><p>{hint}</p>", escape(message));
-            match ask(&escape(&self.site), &body, say("Erledigt, weiter", "Done, continue"), say("Abbrechen", "Cancel"), timeout).await? {
+            match ask(&escape(&self.site), &body, texts().done, texts().cancel, timeout).await? {
                 true => Ok(()),
                 false => {
                     self.refused.set(true);
@@ -123,14 +120,14 @@ impl Human for Person {
     fn approve<'a>(&'a self, fields: &'a Value, screenshot: Option<&'a str>) -> LocalFuture<'a, Result<bool, String>> {
         Box::pin(async move {
             let note = if self.dry_run {
-                say("Probelauf, es wird nichts gesendet.", "Dry run, nothing will be sent.")
+                texts().dry_run
             } else {
-                say("Genau das wird gesendet, sobald du zustimmst.", "Exactly this is sent once you approve.")
+                texts().exactly_this
             };
             let shot = screenshot.filter(|s| BASE64.decode(s).is_ok()).map(|s| format!("<img alt=\"\" src=\"data:image/png;base64,{s}\">")).unwrap_or_default();
-            let title = format!("{} {}", say("Freigabe für", "Approval for"), escape(&self.site));
-            let yes = if self.dry_run { say("Passt so", "Looks right") } else { say("Zustimmen und senden", "Approve and send") };
-            let approved = ask(&title, &format!("<p><b>{note}</b></p>{}{shot}", rows(fields)), yes, say("Ablehnen", "Decline"), APPROVE_WAIT).await?;
+            let title = format!("{} {}", texts().approval_for, escape(&self.site));
+            let yes = if self.dry_run { texts().looks_right } else { texts().approve };
+            let approved = ask(&title, &format!("<p><b>{note}</b></p>{}{shot}", rows(fields)), yes, texts().decline, APPROVE_WAIT).await?;
             self.approved.set(approved);
             self.refused.set(!approved);
             Ok(approved)
@@ -138,7 +135,4 @@ impl Human for Person {
     }
 }
 
-const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f6f6;color:#111}main{max-width:44rem;margin:2rem auto;padding:2rem;background:#fff;border-radius:12px}\
-dt{color:#666;font-size:.875rem;margin-top:.75rem}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%;margin-top:1.5rem;border:1px solid #ddd}\
-form{display:flex;gap:.75rem;margin-top:1.5rem;position:sticky;bottom:0;background:#fff;padding:1rem 0}button{font:inherit;padding:.6rem 1.2rem;border-radius:8px;border:1px solid #111;background:#111;color:#fff;cursor:pointer}\
-.no{background:#fff;color:#111}";
+const STYLE: &str = include_str!("approval.css");

@@ -2,11 +2,26 @@
 
 The werkright agent connects your own AI assistant to your [werkright](https://werkright.com) account. It keeps your application tracker and fills job applications in a browser on your machine. Nothing is ever sent to a site without you approving the exact values first.
 
+## Install
+
+```sh
+brew install werkright/tap/werkright        # macOS and Linux
+yay -S werkright-bin                        # Arch
+sudo dnf install https://github.com/werkright/werkright-agent/releases/latest/download/werkright-linux-x64.rpm
+```
+
+```powershell
+scoop bucket add werkright https://github.com/werkright/scoop-bucket; scoop install werkright
+```
+
+A `.deb` for Debian and Ubuntu and the plain binaries for x64 and arm64 are in the [newest release](https://github.com/werkright/werkright-agent/releases/latest).
+
+## Use
+
 ```sh
 werkright login     # connect the agent to your werkright account, you approve it in the browser once
 werkright mcp       # MCP server on stdio, for AI assistants that start it as a subprocess
-werkright status    # versions and what this machine is missing
-werkright doctor    # checks this machine, non zero exit when something is missing
+werkright status    # versions and what this machine is missing, non zero exit when something is
 werkright daily     # the last daily run, non zero exit when none finished in the last day
 ```
 

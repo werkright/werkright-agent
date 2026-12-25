@@ -1,6 +1,7 @@
 //! Job search and ads for the user's AI assistant, as short text: a page of jobs costs it a tenth of the JSON.
 
 use crate::account;
+use crate::tools::{daily, regions};
 use anyhow::{Result, bail};
 use reqwest::Method;
 use schemars::JsonSchema;
@@ -15,73 +16,6 @@ const ADS: usize = 5;
 const DEEP: usize = 100;
 /// Fewer hits than this per query make the merged list too thin to judge.
 const LEAST: usize = 5;
-
-/// The regions of the job list, the names as the website shows them in both languages.
-const REGIONS: [(&str, &[&str]); 63] = [
-    ("DE1", &["Baden-Württemberg"]),
-    ("DE2", &["Bayern", "Bavaria"]),
-    ("DE3", &["Berlin"]),
-    ("DE4", &["Brandenburg"]),
-    ("DE5", &["Bremen"]),
-    ("DE6", &["Hamburg"]),
-    ("DE7", &["Hessen", "Hesse"]),
-    ("DE8", &["Mecklenburg-Vorpommern", "Mecklenburg-Western Pomerania"]),
-    ("DE9", &["Niedersachsen", "Lower Saxony"]),
-    ("DEA", &["Nordrhein-Westfalen", "North Rhine-Westphalia"]),
-    ("DEB", &["Rheinland-Pfalz", "Rhineland-Palatinate"]),
-    ("DEC", &["Saarland"]),
-    ("DED", &["Sachsen", "Saxony"]),
-    ("DEE", &["Sachsen-Anhalt", "Saxony-Anhalt"]),
-    ("DEF", &["Schleswig-Holstein"]),
-    ("DEG", &["Thüringen", "Thuringia"]),
-    ("AT11", &["Burgenland"]),
-    ("AT12", &["Niederösterreich", "Lower Austria"]),
-    ("AT13", &["Wien", "Vienna"]),
-    ("AT21", &["Kärnten", "Carinthia"]),
-    ("AT22", &["Steiermark", "Styria"]),
-    ("AT31", &["Oberösterreich", "Upper Austria"]),
-    ("AT32", &["Salzburg"]),
-    ("AT33", &["Tirol", "Tyrol"]),
-    ("AT34", &["Vorarlberg"]),
-    ("CH011", &["Waadt", "Vaud"]),
-    ("CH012", &["Wallis", "Valais"]),
-    ("CH013", &["Genf", "Geneva"]),
-    ("CH021", &["Bern"]),
-    ("CH022", &["Freiburg", "Fribourg"]),
-    ("CH023", &["Solothurn"]),
-    ("CH024", &["Neuenburg", "Neuchâtel"]),
-    ("CH025", &["Jura"]),
-    ("CH031", &["Basel-Stadt"]),
-    ("CH032", &["Basel-Landschaft"]),
-    ("CH033", &["Aargau"]),
-    ("CH040", &["Zürich", "Zurich"]),
-    ("CH051", &["Glarus"]),
-    ("CH052", &["Schaffhausen"]),
-    ("CH053", &["Appenzell Ausserrhoden"]),
-    ("CH054", &["Appenzell Innerrhoden"]),
-    ("CH055", &["St. Gallen"]),
-    ("CH056", &["Graubünden"]),
-    ("CH057", &["Thurgau"]),
-    ("CH061", &["Luzern", "Lucerne"]),
-    ("CH062", &["Uri"]),
-    ("CH063", &["Schwyz"]),
-    ("CH064", &["Obwalden"]),
-    ("CH065", &["Nidwalden"]),
-    ("CH066", &["Zug"]),
-    ("CH070", &["Tessin", "Ticino"]),
-    ("TLC", &["Nordostengland", "North East England"]),
-    ("TLD", &["Nordwestengland", "North West England"]),
-    ("TLE", &["Yorkshire und Humber", "Yorkshire and the Humber"]),
-    ("TLF", &["East Midlands"]),
-    ("TLG", &["West Midlands"]),
-    ("TLH", &["Ostengland", "East of England"]),
-    ("TLI", &["London"]),
-    ("TLJ", &["Südostengland", "South East England"]),
-    ("TLK", &["Südwestengland", "South West England"]),
-    ("TLL", &["Wales"]),
-    ("TLM", &["Schottland", "Scotland"]),
-    ("TLN", &["Nordirland", "Northern Ireland"]),
-];
 
 #[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
 pub enum Country {
@@ -207,14 +141,6 @@ pub struct Ads {
     pub jobs: Vec<i64>,
 }
 
-fn region(name: &str) -> Result<&'static str> {
-    let wanted = name.trim().to_lowercase();
-    match REGIONS.iter().find(|(code, names)| code.to_lowercase() == wanted || names.iter().any(|n| n.to_lowercase() == wanted)) {
-        Some((code, _)) => Ok(code),
-        None => bail!("no region {name}. Use a German or Austrian state, a Swiss canton or one of the UK's twelve regions, for a city the one it lies in: {}", REGIONS.map(|(_, names)| names[0]).join(", ")),
-    }
-}
-
 /// The values as the API lists them, comma separated.
 fn list<T: Serialize>(values: &[T]) -> Result<String> {
     let names = values.iter().map(|v| Ok(serde_json::to_value(v)?.as_str().unwrap_or_default().to_string())).collect::<Result<Vec<_>>>()?;
@@ -262,7 +188,7 @@ pub async fn search(s: Search) -> Result<String> {
         bail!("give one to {QUERIES} queries");
     }
     let each = (s.limit.unwrap_or(20).clamp(1, 50) / queries.len()).max(LEAST);
-    let regions = s.regions.iter().map(|r| region(r)).collect::<Result<Vec<_>>>()?;
+    let regions = s.regions.iter().map(|r| regions::code(r)).collect::<Result<Vec<_>>>()?;
     let filters = [
         ("country", list(&s.countries)?),
         ("region", regions.join(",")),
@@ -302,7 +228,7 @@ pub async fn search(s: Search) -> Result<String> {
     let mut rows = String::new();
     let mut seen: HashSet<i64> = s.exclude.into_iter().collect();
     let (mut old, mut listed) = (0, Vec::new());
-    let earlier = if s.new_only { crate::daily::seen()? } else { Default::default() };
+    let earlier = if s.new_only { daily::seen()? } else { Default::default() };
     // The best hit of every query first, then the second ones, up to `each` of a query.
     let mut given = vec![0; found.len()];
     for rank in 0..DEEP {
@@ -321,7 +247,7 @@ pub async fn search(s: Search) -> Result<String> {
             writeln!(rows, "{}", line(job, s.workplace.is_some()))?;
         }
     }
-    crate::daily::shown(&listed)?;
+    daily::shown(&listed)?;
     if old > 0 {
         writeln!(out, "{old} jobs were shown in earlier runs and are left out")?;
     }

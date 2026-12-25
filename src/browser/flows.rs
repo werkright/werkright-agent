@@ -1,9 +1,9 @@
 //! Running a site's flows on this machine: fetched signed from werkright.com one site at a time, checked against the
 //! pinned key, run by sitedriver in a browser profile of its own.
 
-use crate::person::Person;
-use crate::report::{self, Failed};
-use crate::{account, doctor};
+use crate::account;
+use crate::browser::{self, approval::Person};
+use crate::tools::report::{self, Failed};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -48,15 +48,14 @@ struct Payload {
 }
 
 /// Where a run goes: a page's address, or a job by its werkright number.
-#[derive(Clone)]
-pub enum Target {
+enum Target {
     Page(String),
     Job(i64),
 }
 
 impl Target {
     /// A bare number or a werkright job page is that job, any other address is the page itself.
-    pub fn of(text: &str) -> Self {
+    fn of(text: &str) -> Self {
         let text = text.trim();
         let ours = text.strip_prefix(&format!("{}/", account::site())).and_then(|path| path.split('/').nth(2)).map(|slug| slug.split(['-', '?', '#']).next().unwrap_or_default());
         ours.unwrap_or(text).parse().map_or_else(|_| Self::Page(text.into()), Self::Job)
@@ -89,9 +88,10 @@ fn verify(signed: &Signed, host: Option<&str>) -> Result<Payload> {
     Ok(payload)
 }
 
-/// Runs `flow` of the site `target` belongs to with `input`, which gets the page as its `job_url` when it has that field.
-pub async fn run(flow: &str, target: Target, mut input: Value, dry_run: bool) -> Result<Value> {
+/// Runs `flow` of the site `target` belongs to with `input`, which gets the page as its `job_url`.
+pub async fn run(flow: &str, target: &str, mut input: Value, dry_run: bool) -> Result<Value> {
     let _one = RUNNING.try_lock().context("another run is using the werkright browser, wait until it is done")?;
+    let target = Target::of(target);
     let (query, host) = match &target {
         Target::Page(url) => (format!("host={}", host_of(url)?), Some(host_of(url)?)),
         Target::Job(id) => (format!("job={id}"), None),
@@ -100,12 +100,10 @@ pub async fn run(flow: &str, target: Target, mut input: Value, dry_run: bool) ->
         bail!("werkright has no flows for {} yet. Give the user the link, they apply by hand", host.as_deref().unwrap_or("this job"));
     };
     let payload = verify(&serde_json::from_value(answer)?, host.as_deref())?;
-    if let Some(job_url) = input.get_mut("job_url") {
-        *job_url = match (target, payload.job_url) {
-            (Target::Page(url), _) => url.into(),
-            (Target::Job(_), named) => named.into(),
-        };
-    }
+    input["job_url"] = match target {
+        Target::Page(url) => url.into(),
+        Target::Job(_) => payload.job_url.into(),
+    };
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("site.yml"), &payload.manifest)?;
     for (name, text) in &payload.files {
@@ -124,7 +122,7 @@ pub async fn run(flow: &str, target: Target, mut input: Value, dry_run: bool) ->
 async fn on_this_thread(dir: &Path, flow: &str, name: String, revision: i32, input: Value, dry_run: bool) -> Result<Value> {
     let site = Site::load(&dir.join("site.yml"), flow).with_context(|| format!("{name} has no flow {flow}"))?;
     let mut config = Config::from_env()?;
-    config.chrome = doctor::browser().context("no Chrome, Edge, Brave or Chromium found on this machine")?;
+    config.chrome = browser::installed().context("no Chrome, Edge, Brave or Chromium found on this machine")?;
     config.profile_dir = account::home()?.join("browser");
     config.display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into());
     let shared = site.shared(Rc::new(Tidy), Some(Rc::new(Chrome::new(config))))?;

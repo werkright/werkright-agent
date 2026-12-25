@@ -1,5 +1,5 @@
 name: Release
-# A v* tag publishes the binaries, a run by hand only builds them.
+# A v* tag publishes the binaries and the packages, a run by hand only builds them.
 on:
   push:
     tags: ["v*"]
@@ -8,36 +8,56 @@ on:
 permissions:
   contents: write
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     strategy:
       matrix:
         include:
           # The oldest runner, its glibc decides which distributions the binary runs on.
-          - { os: ubuntu-22.04, name: linux-x64 }
-          - { os: macos-15, name: macos-arm64 }
-          - { os: windows-2025, name: windows-x64 }
+          - { os: ubuntu-22.04, name: linux-x64, target: x86_64-unknown-linux-gnu, arch: amd64 }
+          - { os: ubuntu-22.04-arm, name: linux-arm64, target: aarch64-unknown-linux-gnu, arch: arm64 }
+          - { os: macos-15, name: macos-arm64, target: aarch64-apple-darwin }
+          - { os: macos-15, name: macos-x64, target: x86_64-apple-darwin }
+          - { os: windows-2025, name: windows-x64, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, name: windows-arm64, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+    env:
+      BIN: target/${{ matrix.target }}/release
+      NFPM: 2.49.2
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked
-      - run: ./target/release/werkright status
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      # An Apple chip runs the Intel build only with Rosetta.
+      - if: matrix.name != 'macos-x64'
+        run: ./$BIN/werkright --version
       - run: |
           mkdir out
           if [ "$RUNNER_OS" = Windows ]; then
-            7z a out/werkright-${{ matrix.name }}.zip ./target/release/werkright.exe LICENSE README.md
+            7z a out/werkright-${{ matrix.name }}.zip ./$BIN/werkright.exe LICENSE README.md
           else
-            tar czf out/werkright-${{ matrix.name }}.tar.gz -C target/release werkright -C ../.. LICENSE README.md
+            tar czf out/werkright-${{ matrix.name }}.tar.gz LICENSE README.md -C $BIN werkright
           fi
+      - if: runner.os == 'Linux'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          export VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v$NFPM/nfpm_${NFPM}_Linux_$([ "$ARCH" = amd64 ] && echo x86_64 || echo arm64).tar.gz" | tar xz -C /tmp nfpm
+          for kind in deb rpm; do /tmp/nfpm package -f packaging/nfpm.yaml -p $kind -t out/werkright-${{ matrix.name }}.$kind; done
+          sudo dpkg -i out/*.deb && werkright --version
       - uses: actions/upload-artifact@v7
         with:
           name: werkright-${{ matrix.name }}
           path: out/*
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -50,3 +70,28 @@ jobs:
       - run: cd out && sha256sum * > SHA256SUMS && gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # The Homebrew tap and the Scoop bucket fetch the release themselves, their workflows need no key of ours.
+  aur:
+    needs: publish
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          KEY: ${{ secrets.AUR_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          mkdir -p ~/.ssh && (umask 077 && printf '%s\n' "$KEY" > ~/.ssh/key)
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          # The AUR drops connections from CI runners now and then.
+          retry() { for i in 1 2 3 4 5; do "$@" && return; sleep $((i * 20)); done; return 1; }
+          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS -D /tmp
+          retry git clone ssh://aur@aur.archlinux.org/werkright-bin.git /tmp/repo
+          packaging/render.sh "$VERSION" /tmp/SHA256SUMS packaging/PKGBUILD > /tmp/repo/PKGBUILD
+          cd /tmp/repo
+          docker run --rm -v "$PWD/PKGBUILD:/src/PKGBUILD:ro" archlinux:latest bash -c 'useradd -m b && cp /src/PKGBUILD /home/b && cd /home/b && su b -c "makepkg --printsrcinfo"' > .SRCINFO
+          git add PKGBUILD .SRCINFO
+          git diff --cached --quiet && exit 0
+          git -c user.name=0-don -c user.email=0-don@users.noreply.github.com commit -m "werkright $VERSION"
+          retry git push origin HEAD:master
