@@ -7,6 +7,7 @@ werkright login     # connect the agent to your werkright account, you approve i
 werkright mcp       # MCP server on stdio, for AI assistants that start it as a subprocess
 werkright status    # versions and what this machine is missing
 werkright doctor    # checks this machine, non zero exit when something is missing
+werkright daily     # the last daily run, non zero exit when none finished in the last day
 ```
 
 Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
@@ -27,6 +28,7 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 |---|---|
 | `job_search`, `job_get` | finds open jobs by title and filters and reads the full ads |
 | `guide` | tells your assistant how to match jobs, improve a CV and write a letter without inventing anything |
+| `daily_start`, `daily_done`, `daily_decide`, `daily_profile` | a daily run by your own assistant: replies in your mail, new jobs, a few drafts and a report. It sends nothing, and your wishes, reports and suggestions stay on your machine |
 | `document_pdf` | turns the CV or letter your assistant wrote into a PDF, on your machine |
 | `job_questions` | what a job's application form asks, for a job by its number or page on werkright |
 | `job_apply` | fills the form and sends it after your approval, or stops before it as a dry run |

@@ -17,6 +17,8 @@ pub enum Topic {
     Cv,
     /// Writing a cover letter or a freelancer's message.
     Letter,
+    /// The daily run on its own, going through its result with the user, and setting it up.
+    Daily,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -37,6 +39,7 @@ pub fn text(topic: Topic) -> &'static str {
         Topic::Matching => include_str!("../guide/matching.md"),
         Topic::Cv => include_str!("../guide/cv.md"),
         Topic::Letter => include_str!("../guide/letter.md"),
+        Topic::Daily => include_str!("../guide/daily.md"),
     }
 }
 

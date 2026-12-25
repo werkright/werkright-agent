@@ -11,6 +11,8 @@ use std::fmt::Write;
 
 const QUERIES: usize = 8;
 const ADS: usize = 5;
+/// Hits per query a search for new jobs looks through, the most the API gives.
+const DEEP: usize = 100;
 /// Fewer hits than this per query make the merged list too thin to judge.
 const LEAST: usize = 5;
 
@@ -187,6 +189,9 @@ pub struct Search {
     /// Job numbers the user has seen already.
     #[serde(default)]
     pub exclude: Vec<i64>,
+    /// Without the jobs earlier daily runs showed.
+    #[serde(default)]
+    pub new_only: bool,
     /// Also the jobs in the user's application tracker, left out otherwise.
     #[serde(default)]
     pub tracked: bool,
@@ -270,8 +275,9 @@ pub async fn search(s: Search) -> Result<String> {
         ("field", list(&s.fields)?),
         ("pay", s.min_pay.map(|p| p.to_string()).unwrap_or_default()),
         ("posted", s.posted_within_days.map(|d| d.to_string()).unwrap_or_default()),
-        ("limit", each.to_string()),
-        ("offset", (s.page.unwrap_or(1).saturating_sub(1) * each).to_string()),
+        // The best hits stay the same from day to day, so new ones are looked for further down.
+        ("limit", if s.new_only { DEEP } else { each }.to_string()),
+        ("offset", (s.page.unwrap_or(1).saturating_sub(1) * if s.new_only { DEEP } else { each }).to_string()),
     ];
     let without: String = s.without.iter().map(|w| w.replace('"', " ")).filter(|w| !w.trim().is_empty()).map(|w| format!(" -\"{}\"", w.trim())).collect();
     let mut out = String::new();
@@ -295,15 +301,29 @@ pub async fn search(s: Search) -> Result<String> {
     }
     let mut rows = String::new();
     let mut seen: HashSet<i64> = s.exclude.into_iter().collect();
-    // The best hit of every query first, then the second ones.
-    for rank in 0..each {
-        for job in found.iter().filter_map(|jobs| jobs.get(rank)) {
+    let (mut old, mut listed) = (0, Vec::new());
+    let earlier = if s.new_only { crate::daily::seen()? } else { Default::default() };
+    // The best hit of every query first, then the second ones, up to `each` of a query.
+    let mut given = vec![0; found.len()];
+    for rank in 0..DEEP {
+        for (query, jobs) in found.iter().enumerate() {
+            let Some(job) = jobs.get(rank).filter(|_| given[query] < each) else { continue };
             let lead = job["lead_id"].as_i64().unwrap_or_default();
             if job["id"].as_i64().is_none_or(|id| seen.contains(&id)) || !seen.insert(lead) {
                 continue;
             }
+            if earlier.contains(&lead) {
+                old += 1;
+                continue;
+            }
+            given[query] += 1;
+            listed.push(lead);
             writeln!(rows, "{}", line(job, s.workplace.is_some()))?;
         }
+    }
+    crate::daily::shown(&listed)?;
+    if old > 0 {
+        writeln!(out, "{old} jobs were shown in earlier runs and are left out")?;
     }
     if !rows.is_empty() {
         write!(out, "\nnumber | title | company | place | facts | pay | posted\n{rows}\nRead an ad with job_get before you judge it.")?;

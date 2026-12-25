@@ -1,7 +1,7 @@
 //! The agent's MCP server on stdio. Stdout carries the protocol, so nothing else may print there.
 
 use crate::flows::{self, Target};
-use crate::{account, doctor, guide, jobs, plan, report};
+use crate::{account, daily, doctor, guide, jobs, plan, report};
 use anyhow::Result;
 use reqwest::Method;
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -164,11 +164,34 @@ impl Agent {
 
     #[tool(
         name = "guide",
-        description = "How to work on this well. Call it before you match jobs to the user (`matching`), improve or adapt a CV (`cv`) or write a cover letter (`letter`)",
+        description = "How to work on this well. Call it before you match jobs to the user (`matching`), improve or adapt a CV (`cv`) write a cover letter (`letter`), or do, discuss or set up the daily run (`daily`)",
         annotations(read_only_hint = true)
     )]
     fn guide(&self, params: Parameters<guide::About>) -> String {
         guide::text(params.0.topic).into()
+    }
+
+    #[tool(
+        name = "daily_start",
+        description = "Begins the daily run: the user's wishes, what waits for them, follow ups due and the applications to look for in their mail. Read guide `daily` first. With review it shows the last report instead, to go through it with the user"
+    )]
+    async fn daily_start(&self, params: Parameters<daily::Start>) -> Result<String, String> {
+        daily::start(params.0).await.map_err(|e| e.to_string())
+    }
+
+    #[tool(name = "daily_done", description = "Ends the daily run with its report, always, also when nothing was found. Only then the jobs shown count as seen")]
+    fn daily_done(&self, params: Parameters<daily::Done>) -> Result<String, String> {
+        daily::done(params.0).map_err(|e| e.to_string())
+    }
+
+    #[tool(name = "daily_decide", description = "What the user said about steps found in their mail: confirmed ones go into the tracker, wrong ones are dropped. Only after the user answered")]
+    async fn daily_decide(&self, params: Parameters<daily::Decision>) -> Result<String, String> {
+        daily::decide(params.0).await.map_err(|e| e.to_string())
+    }
+
+    #[tool(name = "daily_profile", description = "Saves what the user wants from the daily run, on this machine only. Show them the text first")]
+    fn daily_profile(&self, params: Parameters<daily::Profile>) -> Result<String, String> {
+        daily::save_profile(params.0).map_err(|e| e.to_string())
     }
 
     #[tool(
@@ -287,9 +310,9 @@ impl Agent {
         text(flows::run("sign_up", Target::of(&url), json!({ "job_url": null, "answers": values, "files": ready(files)? }), dry_run).await)
     }
 
-    #[tool(name = "applications_list", description = "The user's tracked applications and enquiries, the one with the newest step first, each with its stage and newest step", annotations(read_only_hint = true))]
+    #[tool(name = "applications_list", description = "The user's tracked applications and enquiries, one line each, the one with the newest step first. application_get shows one with all its steps", annotations(read_only_hint = true))]
     async fn applications_list(&self) -> Result<String, String> {
-        text(account::call(Method::GET, "/applications", None).await)
+        daily::list().await.map_err(|e| e.to_string())
     }
 
     #[tool(name = "application_get", description = "One application with all its steps, oldest first", annotations(read_only_hint = true))]

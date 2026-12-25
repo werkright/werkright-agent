@@ -1,4 +1,5 @@
 mod account;
+mod daily;
 mod doctor;
 mod flows;
 mod guide;
@@ -26,6 +27,8 @@ enum Cmd {
     Status,
     /// Check this machine for what the agent needs, exits non zero when something is missing.
     Doctor,
+    /// Show the last daily run, exits non zero when none finished in the last day.
+    Daily,
     /// Connect this agent to your werkright account: approve it in the browser once.
     Login,
     /// Forget this machine's werkright token. Disconnect it in the account settings to revoke it.
@@ -38,6 +41,12 @@ async fn main() -> Result<()> {
         Cmd::Mcp => mcp::serve().await,
         Cmd::Status => {
             println!("{}", serde_json::to_string_pretty(&doctor::diagnose())?);
+            Ok(())
+        }
+        Cmd::Daily => {
+            if !daily::check()? {
+                std::process::exit(1);
+            }
             Ok(())
         }
         Cmd::Login => account::login().await,
