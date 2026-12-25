@@ -3339,7 +3339,7 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 [[package]]
 name = "sitedriver"
 version = "0.1.0"
-source = "git+https://github.com/werkright/sitedriver?rev=231198c18c75c4c3090b1de7bc37a4bb8a80c71a#231198c18c75c4c3090b1de7bc37a4bb8a80c71a"
+source = "git+https://github.com/werkright/sitedriver?rev=357e3272bf2d938aa80ac8a07c377c9f08bf1cb2#357e3272bf2d938aa80ac8a07c377c9f08bf1cb2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3369,16 +3369,20 @@ dependencies = [
 [[package]]
 name = "sitedriver-browser"
 version = "0.1.0"
-source = "git+https://github.com/werkright/sitedriver?rev=231198c18c75c4c3090b1de7bc37a4bb8a80c71a#231198c18c75c4c3090b1de7bc37a4bb8a80c71a"
+source = "git+https://github.com/werkright/sitedriver?rev=357e3272bf2d938aa80ac8a07c377c9f08bf1cb2#357e3272bf2d938aa80ac8a07c377c9f08bf1cb2"
 dependencies = [
  "anyhow",
  "chromey",
  "fastrand",
  "futures",
+ "getrandom 0.4.4",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
