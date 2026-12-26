@@ -21,7 +21,7 @@ jobs:
           - { os: ubuntu-22.04, name: linux-x64, target: x86_64-unknown-linux-gnu, arch: amd64 }
           - { os: ubuntu-22.04-arm, name: linux-arm64, target: aarch64-unknown-linux-gnu, arch: arm64 }
           - { os: macos-15, name: macos-arm64, target: aarch64-apple-darwin }
-          - { os: macos-15, name: macos-x64, target: x86_64-apple-darwin }
+          - { os: macos-15-intel, name: macos-x64, target: x86_64-apple-darwin }
           - { os: windows-2025, name: windows-x64, target: x86_64-pc-windows-msvc }
           - { os: windows-11-arm, name: windows-arm64, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
@@ -35,9 +35,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
-      # An Apple chip runs the Intel build only with Rosetta.
-      - if: matrix.name != 'macos-x64'
-        run: ./$BIN/werkright --version
+      - run: ./$BIN/werkright --version
       - if: runner.os == 'Windows'
         run: if grep -qi vcruntime140 ./$BIN/werkright.exe; then echo "needs a runtime a fresh Windows does not have"; exit 1; fi
       - run: |
