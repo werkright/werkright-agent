@@ -38,6 +38,8 @@ jobs:
       # An Apple chip runs the Intel build only with Rosetta.
       - if: matrix.name != 'macos-x64'
         run: ./$BIN/werkright --version
+      - if: runner.os == 'Windows'
+        run: if grep -qi vcruntime140 ./$BIN/werkright.exe; then echo "needs a runtime a fresh Windows does not have"; exit 1; fi
       - run: |
           mkdir out
           if [ "$RUNNER_OS" = Windows ]; then
@@ -95,3 +97,31 @@ jobs:
           git diff --cached --quiet && exit 0
           git -c user.name=0-don -c user.email=0-don@users.noreply.github.com commit -m "werkright $VERSION"
           retry git push origin HEAD:master
+
+  winget:
+    needs: publish
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS -D .
+          mkdir manifest
+          for file in packaging/winget/*; do packaging/render.sh "${GITHUB_REF_NAME#v}" SHA256SUMS "$file" > "manifest/$(basename "$file")"; done
+      - shell: pwsh
+        run: |
+          winget settings --enable LocalManifestFiles
+          winget validate --manifest manifest
+          if ($LASTEXITCODE) { exit 1 }
+          winget install --manifest manifest --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE) { exit 1 }
+          & (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Links\werkright.exe","$env:ProgramFiles\WinGet\Links\werkright.exe" -ErrorAction SilentlyContinue | Select-Object -First 1) --version
+          if ($LASTEXITCODE) { exit 1 }
+      # Handed in by hand to microsoft/winget-pkgs.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winget-manifest
+          path: manifest/*

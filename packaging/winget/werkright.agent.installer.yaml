@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: werkright.agent
+PackageVersion: {{VERSION}}
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: werkright.exe
+  PortableCommandAlias: werkright
+Commands:
+- werkright
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/werkright/werkright-agent/releases/download/v{{VERSION}}/werkright-windows-x64.zip
+  InstallerSha256: {{windows-x64.zip}}
+- Architecture: arm64
+  InstallerUrl: https://github.com/werkright/werkright-agent/releases/download/v{{VERSION}}/werkright-windows-arm64.zip
+  InstallerSha256: {{windows-arm64.zip}}
+ManifestType: installer
+ManifestVersion: 1.28.0
