@@ -1,16 +1,23 @@
 //! The user's werkright account: sign in with OAuth code and PKCE to a loopback address (RFC 8252), the token in a
 //! file only the user can read, and calls to the account through the website's agent routes.
 
-use crate::texts::texts;
+use crate::browser::page::{self, secret};
+use crate::loopback::{Loopback, Request};
+use crate::texts::{locale, texts};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    let builder = reqwest::Client::builder().user_agent(concat!("werkright-agent/", env!("CARGO_PKG_VERSION"))).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(40));
+    builder.build().unwrap_or_default()
+});
 
 /// How long `login` waits for the user to approve in the browser.
 const LOGIN_WAIT: Duration = Duration::from_secs(300);
@@ -19,19 +26,15 @@ pub fn site() -> String {
     std::env::var("WERKRIGHT_URL").unwrap_or_else(|_| "https://werkright.com".into()).trim_end_matches('/').to_string()
 }
 
-/// The agent's own folder: the token and the browser profile.
+/// The agent's own folder: the token, the browser profile, the daily run and the record of what was sent.
 pub fn home() -> Result<PathBuf> {
-    Ok(dirs::config_dir().context("no config directory")?.join("werkright"))
+    let folder = dirs::config_dir().context("no config directory")?.join("werkright");
+    std::fs::create_dir_all(&folder)?;
+    Ok(folder)
 }
 
 fn token_file() -> Result<PathBuf> {
     Ok(home()?.join("token"))
-}
-
-pub fn random() -> Result<String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| anyhow!("no randomness: {e}"))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
 fn token() -> Result<String> {
@@ -40,14 +43,11 @@ fn token() -> Result<String> {
 }
 
 fn save_token(token: &str) -> Result<()> {
-    let path = token_file()?;
-    std::fs::create_dir_all(path.parent().context("token path")?)?;
-    std::fs::write(&path, token)?;
+    let mut options = std::fs::File::options();
+    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(token_file()?)?.write_all(token.as_bytes())?;
     Ok(())
 }
 
@@ -59,17 +59,25 @@ pub fn logout() -> Result<()> {
     Ok(())
 }
 
-pub fn signed_in() -> bool {
+/// Whether a token is here, not whether it still works.
+pub fn has_token() -> bool {
     token().is_ok()
+}
+
+/// Asks the website whether the token still works.
+pub async fn check() -> Result<()> {
+    send(CLIENT.get(format!("{}/agent/v1/me/plan", site())).timeout(Duration::from_secs(10))).await?;
+    Ok(())
 }
 
 /// Opens the website to approve this agent and waits for the code on a loopback port.
 pub async fn login() -> Result<()> {
+    let random = || secret().map_err(anyhow::Error::msg);
     let verifier = random()?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = random()?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr()?.port());
+    let mut server = Loopback::open().await?;
+    let redirect = format!("{}/callback", server.origin);
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     let mut url = reqwest::Url::parse(&format!("{}/{}/agent", site(), locale()))?;
     url.query_pairs_mut()
@@ -78,73 +86,55 @@ pub async fn login() -> Result<()> {
         .append_pair("state", &state)
         .append_pair("name", &name);
     eprintln!("{}\n{url}", texts().login);
-    if open::that(url.as_str()).is_err() {
+    if page::open(url.as_str()).await.is_err() {
         eprintln!("{}", texts().login_by_hand);
     }
-    let code = tokio::time::timeout(LOGIN_WAIT, callback(&listener, &state)).await.map_err(|_| anyhow!("no approval within 5 minutes"))??;
-    let answer: Value = reqwest::Client::new()
-        .post(format!("{}/agent/token", site()))
-        .json(&serde_json::json!({ "code": code, "code_verifier": verifier, "redirect_uri": redirect }))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    let token = answer["access_token"].as_str().context("no access_token in the answer")?;
-    save_token(token)?;
+    let (code, tab) = tokio::time::timeout(LOGIN_WAIT, callback(&mut server, &state)).await.map_err(|_| anyhow!("no approval within 5 minutes"))??;
+    let exchange = async {
+        let body = json!({ "code": code, "code_verifier": verifier, "redirect_uri": redirect });
+        let answer: Value = CLIENT.post(format!("{}/agent/token", site())).json(&body).send().await?.error_for_status()?.json().await?;
+        save_token(answer["access_token"].as_str().context("no access_token in the answer")?)
+    };
+    let done = exchange.await;
+    tab.answer("200 OK", "", &page::line(if done.is_ok() { texts().connected } else { texts().login_failed })).await;
+    done?;
     eprintln!("{} {}", texts().signed_in, token_file()?.display());
     Ok(())
 }
 
-/// The website's language for the approval page, German for a German system.
-pub fn locale() -> &'static str {
-    if sys_locale::get_locale().is_some_and(|l| l.starts_with("de")) { "de" } else { "en" }
-}
-
-/// Answers the browser's redirect and returns the code once the state matches.
-async fn callback(listener: &TcpListener, state: &str) -> Result<String> {
-    loop {
-        let (mut stream, _) = listener.accept().await?;
-        let mut buf = vec![0u8; 8192];
-        let n = stream.read(&mut buf).await?;
-        let request = String::from_utf8_lossy(&buf[..n]);
-        let path = request.split_whitespace().nth(1).unwrap_or("/");
-        let url = reqwest::Url::parse(&format!("http://127.0.0.1{path}"))?;
+/// The code from the browser's redirect once the state matches, and the tab that waits for an answer.
+async fn callback(server: &mut Loopback, state: &str) -> Result<(String, Request)> {
+    while let Some(request) = server.next().await {
+        let url = reqwest::Url::parse(&format!("http://127.0.0.1{}", request.path))?;
         let param = |key: &str| url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
-        let ok = url.path() == "/callback" && param("state").as_deref() == Some(state);
-        let declined = ok && param("error").is_some();
-        let body = match (ok, declined) {
-            (_, true) => texts().not_connected,
-            (true, _) => texts().connected,
-            _ => "Unexpected request.",
-        };
-        let response = format!("HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
-        stream.write_all(response.as_bytes()).await?;
-        if declined {
+        if url.path() != "/callback" || param("state").as_deref() != Some(state) {
+            request.answer("404 Not Found", "", "").await;
+        } else if param("error").is_some() {
+            request.answer("200 OK", "", &page::line(texts().not_connected)).await;
             bail!("the connection was declined on the website, nothing was connected");
-        }
-        if ok && let Some(code) = param("code") {
-            return Ok(code);
+        } else if let Some(code) = param("code") {
+            return Ok((code, request));
         }
     }
+    bail!("the local address for the sign in was closed")
 }
 
 /// One call to the account through the website, the answer as JSON (null for none).
 pub async fn call(method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value> {
-    send(method, path, body).await?.context("404 Not Found")
+    let mut request = CLIENT.request(method, format!("{}/agent/v1/me{path}", site()));
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    send(request).await?.context("werkright does not have this, 404 Not Found")
 }
 
 /// Reads from the account, none for what it does not have.
 pub async fn find(path: &str) -> Result<Option<Value>> {
-    send(reqwest::Method::GET, path, None).await
+    send(CLIENT.get(format!("{}/agent/v1/me{path}", site()))).await
 }
 
-async fn send(method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Option<Value>> {
-    let mut request = reqwest::Client::new().request(method, format!("{}/agent/v1/me{path}", site())).bearer_auth(token()?);
-    if let Some(body) = body {
-        request = request.json(&body);
-    }
-    let response = request.send().await?;
+async fn send(request: reqwest::RequestBuilder) -> Result<Option<Value>> {
+    let response = request.bearer_auth(token()?).send().await.context("werkright.com was not reached")?;
     let status = response.status();
     let text = response.text().await?;
     if status == reqwest::StatusCode::UNAUTHORIZED {
@@ -154,9 +144,11 @@ async fn send(method: reqwest::Method, path: &str, body: Option<Value>) -> Resul
         return Ok(None);
     }
     if !status.is_success() {
-        bail!("{status}: {text}");
+        // A proxy or a maintenance page answers with a whole document.
+        let said: String = if text.trim_start().starts_with('<') { "no answer of the API".into() } else { text.chars().take(600).collect() };
+        bail!("{status}: {said}");
     }
-    Ok(Some(if text.is_empty() { Value::Null } else { serde_json::from_str(&text)? }))
+    Ok(Some(if text.is_empty() { Value::Null } else { serde_json::from_str(&text).context("the answer is no JSON, does a proxy stand between?")? }))
 }
 
 /// The reference a mail is kept under: a hash of its Message-ID, so the ID itself never leaves this machine.
@@ -165,6 +157,6 @@ pub fn mail_ref(message_id: &str) -> String {
     format!("mail:{}", &hex(&Sha256::digest(id.as_bytes()))[..32])
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

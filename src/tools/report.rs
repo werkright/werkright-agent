@@ -2,14 +2,18 @@
 //! shown to them word for word, and sent only when they press the button.
 
 use crate::texts::texts;
+use crate::browser::flows::Broken;
+use crate::browser::{page, runs};
 use crate::{account, browser};
 use anyhow::{Result, bail};
 use reqwest::Method;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
+const ANSWER_WAIT: Duration = Duration::from_secs(900);
 const MESSAGE_LIMIT: usize = 2000;
 /// Shorter words of an answer ("no", "EU") say nothing about the person and would blank the message.
 const WORD: usize = 3;
@@ -35,24 +39,15 @@ pub struct Report {
 /// The newest failed run of this process, never written to disk.
 static LAST: Mutex<Option<Report>> = Mutex::new(None);
 
-pub struct Failed<'a> {
-    pub site: &'a str,
-    pub revision: i32,
-    pub flow: &'a str,
-    pub input: &'a Value,
-    pub kind: &'a str,
-    pub message: &'a str,
-}
-
-pub fn keep(failed: &Failed) {
+pub fn keep(failed: &Broken) {
     let page = failed.input["job_url"].as_str().unwrap_or_default().split(['?', '#']).next().unwrap_or_default();
     let report = Report {
-        site: failed.site.into(),
+        site: failed.site.clone(),
         revision: failed.revision,
         flow: failed.flow.into(),
         page: page.into(),
-        kind: failed.kind.into(),
-        message: scrub(failed.message, failed.input),
+        kind: failed.failure.kind.clone(),
+        message: scrub(&failed.failure.message, &failed.input),
         agent: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         browser: browser::installed().and_then(|p| Some(p.file_stem()?.to_string_lossy().into_owned())).unwrap_or_default(),
@@ -159,27 +154,33 @@ fn numbers(text: &str) -> String {
 }
 
 /// Shows the newest report and sends it when the user agrees.
-pub async fn offer() -> Result<Value> {
+pub async fn offer(stopped: impl Future<Output = ()>) -> Result<String> {
     let Some(report) = LAST.lock().unwrap_or_else(PoisonError::into_inner).clone() else {
         bail!("no failed run to report since the agent started");
     };
-    let shown = json!({
-        texts().site: report.site,
-        texts().instructions: report.revision,
-        texts().step: report.flow,
-        texts().page: report.page,
-        texts().kind: report.kind,
-        texts().message: report.message,
-        texts().agent: report.agent,
-        texts().system: report.os,
-        "Browser": report.browser,
-    });
     let title = format!("{} {}", texts().report_for, report.site);
-    let note = texts().report_note;
-    if !browser::approval::confirm(&title, note, &shown, texts().report_send, texts().report_keep).await.map_err(anyhow::Error::msg)? {
-        return Ok(json!({ "result": "the user did not send the report" }));
-    }
-    account::call(Method::POST, "/flow-reports", Some(serde_json::to_value(&report)?)).await?;
-    forget();
-    Ok(json!({ "result": "report sent" }))
+    runs::start("report_problem", title.clone(), stopped, move |page| async move {
+        let shown = [
+            (texts().site, report.site.clone()),
+            (texts().instructions, report.revision.to_string()),
+            (texts().step, report.flow.clone()),
+            (texts().page, report.page.clone()),
+            (texts().kind, report.kind.clone()),
+            (texts().message, report.message.clone()),
+            (texts().agent, report.agent.into()),
+            (texts().system, report.os.into()),
+            ("Browser", report.browser.clone()),
+        ];
+        let body = page::strong(texts().report_note) + &page::values(shown.into_iter(), None);
+        if !page.ask(title, body, texts().report_send, texts().report_keep, ANSWER_WAIT).await.map_err(anyhow::Error::msg)? {
+            page.end(texts().not_sent, String::new());
+            return Ok("the user did not send the report".into());
+        }
+        let sent = account::call(Method::POST, "/flow-reports", Some(serde_json::to_value(&report)?)).await;
+        page.end(if sent.is_ok() { texts().report_sent } else { texts().not_sent }, String::new());
+        sent?;
+        forget();
+        Ok("report sent".into())
+    })
+    .await
 }

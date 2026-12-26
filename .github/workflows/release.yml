@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 defaults:
   run:
@@ -31,6 +31,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: '[ "v$(cargo metadata --no-deps --format-version 1 | jq -r ".packages[0].version")" = "$GITHUB_REF_NAME" ]'
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
@@ -60,6 +62,8 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     needs: build
     runs-on: ubuntu-24.04
     steps:

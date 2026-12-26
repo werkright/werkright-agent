@@ -1,7 +1,10 @@
 //! The browser on this machine, the site flows that run in it and the page where the person approves.
 
-pub mod approval;
 pub mod flows;
+pub mod page;
+mod person;
+pub mod record;
+pub mod runs;
 
 use std::path::PathBuf;
 

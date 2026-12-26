@@ -56,6 +56,8 @@ pub async fn pdf(document: Document) -> Result<String> {
     let mut command = tokio::process::Command::new(browser);
     command
         .args(["--headless", "--disable-gpu", "--no-first-run", "--no-pdf-header-footer"])
+        // The page may name addresses of others, nothing of the CV leaves the machine through them.
+        .args(["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
         .arg(format!("--user-data-dir={}", profile.path().display()))
         .arg(format!("--print-to-pdf={}", pdf.display()))
         .arg(page.as_str())

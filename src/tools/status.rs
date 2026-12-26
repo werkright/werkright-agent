@@ -19,17 +19,16 @@ pub struct Check {
     pub detail: String,
 }
 
-pub fn diagnose() -> Report {
-    Report {
-        agent: env!("CARGO_PKG_VERSION").into(),
-        spec_format: sitedriver::FORMAT.into(),
-        checks: vec![chrome(), signed_in()],
-    }
+pub async fn diagnose() -> Report {
+    Report { agent: env!("CARGO_PKG_VERSION").into(), spec_format: sitedriver::FORMAT.into(), checks: vec![chrome(), signed_in().await] }
 }
 
-fn signed_in() -> Check {
-    let ok = account::signed_in();
-    Check { name: "account".into(), ok, detail: if ok { "signed in".into() } else { "not signed in, run `werkright login`".into() } }
+async fn signed_in() -> Check {
+    let (ok, detail) = match account::check().await {
+        Ok(()) => (true, "signed in".into()),
+        Err(e) => (false, format!("{e:#}")),
+    };
+    Check { name: "account".into(), ok, detail }
 }
 
 fn chrome() -> Check {

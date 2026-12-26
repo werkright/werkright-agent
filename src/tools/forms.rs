@@ -1,9 +1,17 @@
-//! What the assistant hands over to read, fill and send a site's form.
+//! Reading, filling and sending a site's form, and what the assistant hands over for it.
 
-use anyhow::{Result, bail};
+use crate::account;
+use crate::browser::flows::{self, Order};
+use crate::browser::record::State;
+use crate::browser::runs;
+use crate::texts::texts;
+use crate::tools::{daily, plan, report};
+use anyhow::{Result, bail, ensure};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SiteUrl {
@@ -33,6 +41,9 @@ pub struct Apply {
     /// Fills the form and shows it to the user, but never sends it.
     #[serde(default)]
     pub dry_run: bool,
+    /// Applies to a job that was applied to before. Only after the user was told so and still wants it.
+    #[serde(default)]
+    pub again: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -51,14 +62,63 @@ pub struct SiteForm {
     pub dry_run: bool,
 }
 
-/// The files as flows take them, or the one that is not there.
-pub fn ready(mut files: BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
-    if let Some(path) = files.values().flat_map(|paths| paths.lines()).find(|p| !std::path::Path::new(p).is_file()) {
-        bail!("no such file: {path}");
-    }
-    if cfg!(windows) {
-        // Flows read the file name after the last slash, Windows takes either kind.
-        files.values_mut().for_each(|path| *path = path.replace('\\', "/"));
+/// The files, or why one of them does not go out.
+fn ready(files: BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
+    let home = account::home()?.canonicalize()?;
+    for path in files.values().flat_map(|paths| paths.lines()).map(str::trim).filter(|p| !p.is_empty()) {
+        ensure!(Path::new(path).is_absolute() && Path::new(path).is_file(), "no such file, or no absolute path: {path}");
+        let real = Path::new(path).canonicalize()?;
+        let secret = real.starts_with(&home) || real.components().any(|c| [".ssh", ".gnupg", ".aws", ".kube"].iter().any(|s| c.as_os_str() == *s));
+        ensure!(!secret, "{path} lies in a folder for keys and settings, no form gets files from there");
     }
     Ok(files)
+}
+
+/// Runs a flow in the background and keeps a failure for a report.
+async fn run(tool: &'static str, order: Order, stopped: impl Future<Output = ()>) -> Result<String> {
+    let counted = order.flow == "apply" && !order.dry_run;
+    runs::start(tool, texts().agent_title.into(), stopped, move |page| async move {
+        if counted {
+            plan::admit_apply().await?;
+        }
+        let ended = flows::run(order, page).await?;
+        if counted && !matches!(ended.state, State::NotSent) {
+            plan::count_apply().await;
+        }
+        match &ended.broken {
+            Some(broken) => report::keep(broken),
+            None => report::forget(),
+        }
+        Ok(serde_json::to_string_pretty(&ended.result?)?)
+    })
+    .await
+}
+
+/// A flow that only reads, or in which the person does everything by hand.
+pub async fn read(tool: &'static str, flow: &'static str, target: String, stopped: impl Future<Output = ()>) -> Result<String> {
+    run(tool, Order { flow, target, input: json!({}), dry_run: false, again: false }, stopped).await
+}
+
+/// The daily run is alone with strangers' mail and ads, so the ban on sending is no matter of the guide's words only.
+fn allowed(dry_run: bool) -> Result<()> {
+    if !dry_run && daily::running() {
+        bail!("a daily run is open and sends nothing. End it with daily_done, then the user can approve this");
+    }
+    Ok(())
+}
+
+pub async fn apply(apply: Apply, stopped: impl Future<Output = ()>) -> Result<String> {
+    let Apply { job, answers, files, dry_run, again } = apply;
+    allowed(dry_run)?;
+    let input = json!({ "answers": answers, "files": ready(files)? });
+    run("job_apply", Order { flow: "apply", target: job, input, dry_run, again }, stopped).await
+}
+
+/// A form of the site itself, `key` is what the flow calls the values.
+pub async fn send(tool: &'static str, flow: &'static str, key: &str, form: SiteForm, stopped: impl Future<Output = ()>) -> Result<String> {
+    let SiteForm { url, values, files, dry_run } = form;
+    allowed(dry_run)?;
+    let mut input: Value = json!({ "files": ready(files)? });
+    input[key] = json!(values);
+    run(tool, Order { flow, target: url, input, dry_run, again: false }, stopped).await
 }

@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::fs::File;
+use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Quiet days before a follow up is worth suggesting, a client decides faster than an employer.
 const QUIET_FREELANCE: i64 = 7;
@@ -23,7 +26,7 @@ const GIVEN_UP: i64 = 60;
 /// Yesterday's run at 18:00 and today's at 9:00 are both on time, two missed days are not.
 const LATE_HOURS: i64 = 26;
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct State {
     /// When the run that has not finished yet began.
@@ -46,7 +49,7 @@ struct Proposal {
     number: u32,
     application: i64,
     at: String,
-    kind: String,
+    kind: Reply,
     text: String,
     /// The hash of the mail's Message-ID, as the tracker keeps it.
     mail: String,
@@ -65,6 +68,16 @@ pub struct Profile {
     pub text: String,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    /// Any answer that is none of the others.
+    MessageIn,
+    Interview,
+    Offer,
+    Rejected,
+}
+
 /// A step read from a mail, for the user to confirm.
 #[derive(Deserialize, JsonSchema)]
 pub struct Found {
@@ -72,8 +85,7 @@ pub struct Found {
     pub application: i64,
     /// The mail's Date header as RFC 3339 with offset.
     pub at: String,
-    /// message_in, interview, offer or rejected.
-    pub kind: String,
+    pub kind: Reply,
     /// One neutral sentence, no quote from the mail.
     pub text: String,
     /// The mail's Message-ID header. It is hashed on this machine, only the hash is kept.
@@ -111,8 +123,26 @@ fn load() -> Result<State> {
     let path = folder()?.join("state.json");
     match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("{} cannot be read, move it away to start over", path.display())),
-        Err(_) => Ok(State::default()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(State::default()),
+        Err(e) => Err(e).with_context(|| path.display().to_string()),
     }
+}
+
+/// Changes the state, one at a time, also between two agents.
+fn update<T>(change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+    let lock = File::options().create(true).append(true).open(folder()?.join("state.lock"))?;
+    lock.lock()?;
+    let mut state = load()?;
+    let done = change(&mut state)?;
+    save(&state)?;
+    Ok(done)
+}
+
+/// Set while this process does a daily run.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+pub fn running() -> bool {
+    RUNNING.load(Ordering::SeqCst)
 }
 
 fn save(state: &State) -> Result<()> {
@@ -136,14 +166,18 @@ pub fn seen() -> Result<BTreeSet<i64>> {
     Ok(load()?.seen)
 }
 
-/// Notes jobs a search or an ad showed while a run is open.
-pub fn shown(jobs: &[i64]) -> Result<()> {
-    let mut state = load()?;
-    if state.started.is_some() && !jobs.is_empty() {
-        state.shown.extend(jobs);
-        save(&state)?;
+/// Notes jobs a search showed while a run is open.
+pub fn shown(jobs: &[i64]) {
+    if jobs.is_empty() || !load().is_ok_and(|state| state.started.is_some()) {
+        return;
     }
-    Ok(())
+    let noted = update(|state| {
+        state.shown.extend(jobs);
+        Ok(())
+    });
+    if let Err(e) = noted {
+        eprintln!("the jobs shown were not noted: {e:#}");
+    }
 }
 
 pub fn save_profile(profile: Profile) -> Result<String> {
@@ -162,10 +196,23 @@ pub async fn start(start: Start) -> Result<String> {
         bail!("there is no profile yet. Call guide with `daily`, ask the user what it lists under Setup and save the answers with daily_profile. An unattended run ends here");
     }
     let all = tracked().await?;
-    let mut state = load()?;
+    // A step the user added by hand meanwhile needs no answer any more.
+    let known: BTreeSet<&str> = all.iter().flat_map(kinds).filter_map(|(_, e)| e["external_ref"].as_str()).collect();
+    let (before, state) = update(|state| {
+        let before = (state.finished.clone(), state.started);
+        if !start.review {
+            state.started = Some(Utc::now());
+            state.shown.clear();
+        }
+        state.proposed.retain(|p| !known.contains(p.mail.as_str()));
+        Ok((before, state.clone()))
+    })?;
+    if !start.review {
+        RUNNING.store(true, Ordering::SeqCst);
+    }
     let today = Local::now().date_naive();
     let mut out = String::new();
-    match (&state.finished, state.started) {
+    match &before {
         (_, Some(began)) => writeln!(out, "The run of {} never finished, its jobs are shown again. Say so in the report.", began.with_timezone(&Local).format("%Y-%m-%d %H:%M"))?,
         (Some(last), None) => writeln!(out, "Last run {}: {}", last.at.with_timezone(&Local).format("%Y-%m-%d %H:%M"), last.summary)?,
         (None, None) => writeln!(out, "This is the first run.")?,
@@ -173,14 +220,7 @@ pub async fn start(start: Start) -> Result<String> {
     if start.review {
         let report = state.finished.as_ref().and_then(|f| std::fs::read_to_string(report(&f.at).ok()?).ok());
         writeln!(out, "\n<report>\n{}\n</report>", report.as_deref().unwrap_or("There is no report yet.").trim())?;
-    } else {
-        state.started = Some(Utc::now());
-        state.shown.clear();
     }
-    // A step the user added by hand meanwhile needs no answer any more.
-    let known: BTreeSet<&str> = all.iter().flat_map(kinds).filter_map(|(_, e)| e["external_ref"].as_str()).collect();
-    state.proposed.retain(|p| !known.contains(p.mail.as_str()));
-    save(&state)?;
 
     writeln!(out, "\n<profile>\n{}\n</profile>", profile.trim())?;
     let open = |a: &&Value| matches!(a["status"].as_str(), Some("received" | "applied" | "in_contact" | "interviewing" | "offer"));
@@ -222,58 +262,70 @@ pub async fn start(start: Start) -> Result<String> {
     Ok(out)
 }
 
+/// The word the tracker uses.
+fn name(kind: &Reply) -> String {
+    json!(kind).as_str().unwrap_or_default().to_string()
+}
+
 impl Proposal {
     fn line(&self) -> String {
-        format!("{} | application {} | {} | {} | {}", self.number, self.application, day(&self.at).map(|d| d.to_string()).unwrap_or_default(), self.kind, self.text)
+        format!("{} | application {} | {} | {} | {}", self.number, self.application, day(&self.at).map(|d| d.to_string()).unwrap_or_default(), name(&self.kind), self.text)
     }
 }
 
 pub fn done(done: Done) -> Result<String> {
-    let mut state = load()?;
-    ensure!(state.started.is_some(), "no run is open, daily_start begins one");
     for found in &done.proposals {
-        ensure!(["message_in", "interview", "offer", "rejected"].contains(&found.kind.as_str()), "{} is no kind of a proposal, use message_in, interview, offer or rejected", found.kind);
         DateTime::parse_from_rfc3339(&found.at).with_context(|| format!("{} is no RFC 3339 time", found.at))?;
     }
-    for found in done.proposals {
-        let mail = account::mail_ref(&found.message_id);
-        if state.proposed.iter().all(|p| p.mail != mail) {
-            let number = state.proposed.iter().map(|p| p.number).max().unwrap_or(0) + 1;
-            state.proposed.push(Proposal { number, application: found.application, at: found.at, kind: found.kind, text: found.text, mail });
+    let (path, proposed) = update(|state| {
+        ensure!(state.started.is_some(), "no run is open, daily_start begins one");
+        for found in done.proposals {
+            let mail = account::mail_ref(&found.message_id);
+            if state.proposed.iter().all(|p| p.mail != mail) {
+                let number = state.proposed.iter().map(|p| p.number).max().unwrap_or(0) + 1;
+                state.proposed.push(Proposal { number, application: found.application, at: found.at, kind: found.kind, text: found.text, mail });
+            }
         }
-    }
-    let now = Utc::now();
-    let path = report(&now)?;
-    // A second run on a day adds to the first one's report.
-    let before = std::fs::read_to_string(&path).map(|t| format!("{}\n\n", t.trim_end())).unwrap_or_default();
-    std::fs::write(&path, format!("{before}{}\n", done.report.trim()))?;
-    let shown = std::mem::take(&mut state.shown);
-    state.seen.extend(shown);
-    state.started = None;
-    state.finished = Some(Finished { at: now, summary: done.summary.replace('\n', " ") });
-    save(&state)?;
+        let now = Utc::now();
+        let path = report(&now)?;
+        // A second run on a day adds to the first one's report.
+        let before = std::fs::read_to_string(&path).map(|t| format!("{}\n\n", t.trim_end())).unwrap_or_default();
+        std::fs::write(&path, format!("{before}{}\n", done.report.trim()))?;
+        let shown = std::mem::take(&mut state.shown);
+        state.seen.extend(shown);
+        state.started = None;
+        state.finished = Some(Finished { at: now, summary: done.summary.replace('\n', " ") });
+        Ok((path, state.proposed.iter().map(Proposal::line).collect::<Vec<_>>()))
+    })?;
+    RUNNING.store(false, Ordering::SeqCst);
     let mut out = format!("Finished. The report is {}", path.display());
-    if !state.proposed.is_empty() {
-        write!(out, "\nWaiting for the user's word, daily_decide takes it:\n{}", state.proposed.iter().map(Proposal::line).collect::<Vec<_>>().join("\n"))?;
+    if !proposed.is_empty() {
+        write!(out, "\nWaiting for the user's word, daily_decide takes it:\n{}", proposed.join("\n"))?;
     }
     Ok(out)
 }
 
 pub async fn decide(decision: Decision) -> Result<String> {
-    let mut state = load()?;
-    if let Some(unknown) = decision.accept.iter().chain(&decision.decline).find(|n| state.proposed.iter().all(|p| p.number != **n)) {
+    let open = load()?.proposed;
+    if let Some(unknown) = decision.accept.iter().chain(&decision.decline).find(|n| open.iter().all(|p| p.number != **n)) {
         bail!("no proposal {unknown} is open");
     }
-    for number in &decision.accept {
-        let Some(p) = state.proposed.iter().find(|p| p.number == *number).cloned() else { continue };
+    let settle = |number: u32| {
+        update(|state| {
+            state.proposed.retain(|p| p.number != number);
+            Ok(state.proposed.len())
+        })
+    };
+    let mut left = open.len();
+    for p in open.iter().filter(|p| decision.accept.contains(&p.number)) {
         let step = json!([{ "at": p.at, "kind": p.kind, "text": p.text, "external_ref": p.mail }]);
         account::call(Method::POST, &format!("/applications/{}/events", p.application), Some(step)).await?;
-        state.proposed.retain(|q| q.number != *number);
-        save(&state)?;
+        left = settle(p.number)?;
     }
-    state.proposed.retain(|p| !decision.decline.contains(&p.number));
-    save(&state)?;
-    Ok(format!("{} saved in the tracker, {} dropped, {} still open", decision.accept.len(), decision.decline.len(), state.proposed.len()))
+    for number in &decision.decline {
+        left = settle(*number)?;
+    }
+    Ok(format!("{} saved in the tracker, {} dropped, {left} still open", decision.accept.len(), decision.decline.len()))
 }
 
 /// For a scheduler: what the last run did, and whether it was on time.

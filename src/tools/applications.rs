@@ -9,6 +9,47 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write;
 
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    /// The user applied.
+    Outbound,
+    /// An employer or recruiter approached them.
+    Inbound,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// Prepared, nothing sent.
+    Draft,
+    Received,
+    Applied,
+    InContact,
+    Interviewing,
+    Offer,
+    Accepted,
+    Rejected,
+    Withdrawn,
+    Archived,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Draft,
+    Received,
+    Applied,
+    MessageIn,
+    MessageOut,
+    Interview,
+    Offer,
+    Accepted,
+    Rejected,
+    Withdrawn,
+    Note,
+}
+
 /// An application as the tracker keeps it. Left out fields keep their value on an update.
 #[derive(Deserialize, Serialize, JsonSchema)]
 pub struct ApplicationInput {
@@ -17,11 +58,9 @@ pub struct ApplicationInput {
     pub external_ref: Option<String>,
     /// A werkright job id when the job is listed on werkright.
     pub job_id: Option<i64>,
-    /// `outbound` when the user applied, `inbound` when an employer or recruiter approached them.
-    pub direction: Option<String>,
-    /// draft (prepared, nothing sent), received, applied, in_contact, interviewing, offer, accepted, rejected, withdrawn or archived. Usually left out:
-    /// the newest event sets it.
-    pub status: Option<String>,
+    pub direction: Option<Direction>,
+    /// Usually left out, the newest event sets it.
+    pub status: Option<Stage>,
     pub title: Option<String>,
     pub company: Option<String>,
     pub url: Option<String>,
@@ -42,8 +81,7 @@ pub struct ApplicationInput {
 pub struct EventInput {
     /// RFC 3339 time with offset, for a mail its Date header.
     pub at: String,
-    /// draft, received, applied, message_in, message_out, interview, offer, accepted, rejected, withdrawn or note.
-    pub kind: String,
+    pub kind: Kind,
     /// One or two plain sentences on what happened, no mail quotes and no personal data beyond what the user needs.
     #[serde(default)]
     pub text: String,

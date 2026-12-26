@@ -1,6 +1,6 @@
 [package]
 name = "werkright-agent"
-version = "0.1.18"
+version = "0.1.19"
 edition = "2024"
 license = "AGPL-3.0-only"
 description = "The werkright agent: a CLI and MCP server that runs werkright site flows in the user's own browser, with approval before anything is sent"
@@ -20,14 +20,14 @@ ed25519-dalek = "2"
 gethostname = "1"
 getrandom = "0.3"
 open = "5"
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "query"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "query", "system-proxy"] }
 rmcp = { version = "3.15", features = ["server", "transport-io", "macros"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 # The approval page lists the values in the form's order.
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
-sitedriver = { git = "https://github.com/werkright/sitedriver", rev = "357e3272bf2d938aa80ac8a07c377c9f08bf1cb2" }
+sitedriver = "0.2"
 sys-locale = "0.3.2"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "net", "io-util", "process", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "net", "io-util", "process", "signal", "sync", "time"] }

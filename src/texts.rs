@@ -1,14 +1,29 @@
 //! Every sentence the agent shows to the person, in both languages.
 
-use crate::account::locale;
+/// The person's language, German for a German system.
+pub fn locale() -> &'static str {
+    if sys_locale::get_locale().is_some_and(|l| l.starts_with("de")) { "de" } else { "en" }
+}
 
 pub struct Texts {
+    pub agent_title: &'static str,
+    pub working: &'static str,
+    pub close: &'static str,
+    pub sent: &'static str,
+    pub submitted: &'static str,
+    pub unclear: &'static str,
+    pub not_sent: &'static str,
+    pub stopped: &'static str,
+    pub nothing_sent: &'static str,
+    pub over: &'static str,
+    pub dry_run_over: &'static str,
+    pub login_failed: &'static str,
+    pub report_sent: &'static str,
     pub login: &'static str,
     pub login_by_hand: &'static str,
     pub signed_in: &'static str,
     pub connected: &'static str,
     pub not_connected: &'static str,
-    pub thanks: &'static str,
     pub in_browser: &'static str,
     pub done: &'static str,
     pub cancel: &'static str,
@@ -37,12 +52,24 @@ pub fn texts() -> &'static Texts {
 }
 
 const DE: Texts = Texts {
+    agent_title: "werkright-Agent",
+    working: "Einen Moment, der Agent arbeitet.",
+    close: "Du kannst diesen Tab schließen.",
+    sent: "Gesendet",
+    submitted: "Abgeschickt, ohne Bestätigung der Website",
+    unclear: "Unklar, ob es gesendet wurde",
+    not_sent: "Nicht gesendet",
+    stopped: "Abgebrochen",
+    nothing_sent: "Es wurde nichts gesendet.",
+    over: "Fertig",
+    dry_run_over: "Probelauf fertig, nichts gesendet",
+    login_failed: "Die Anmeldung hat nicht geklappt. Führe werkright login noch einmal aus.",
+    report_sent: "Bericht gesendet, danke",
     login: "Bestätige den Agent in deinem Browser:",
     login_by_hand: "Öffne den Link oben selbst.",
     signed_in: "Angemeldet. Das Token liegt in",
     connected: "Der werkright-Agent ist verbunden. Du kannst diesen Tab schließen.",
     not_connected: "Der Agent wurde nicht verbunden. Du kannst diesen Tab schließen.",
-    thanks: "Danke. Du kannst diesen Tab schließen.",
     in_browser: "Mach das im Browserfenster von werkright, dann hier weiter.",
     done: "Erledigt, weiter",
     cancel: "Abbrechen",
@@ -67,12 +94,24 @@ const DE: Texts = Texts {
 };
 
 const EN: Texts = Texts {
+    agent_title: "werkright agent",
+    working: "One moment, the agent is working.",
+    close: "You can close this tab.",
+    sent: "Sent",
+    submitted: "Submitted, the site showed no confirmation",
+    unclear: "It is not clear whether it was sent",
+    not_sent: "Not sent",
+    stopped: "Stopped",
+    nothing_sent: "Nothing was sent.",
+    over: "Done",
+    dry_run_over: "Dry run finished, nothing was sent",
+    login_failed: "The sign in did not work. Run werkright login once more.",
+    report_sent: "Report sent, thank you",
     login: "Approve this agent in your browser:",
     login_by_hand: "Open the link above yourself.",
     signed_in: "Signed in. The token is in",
     connected: "The werkright agent is connected. You can close this tab.",
     not_connected: "The agent was not connected. You can close this tab.",
-    thanks: "Thank you. You can close this tab.",
     in_browser: "Do this in the werkright browser window, then continue here.",
     done: "Done, continue",
     cancel: "Cancel",

@@ -1,27 +1,32 @@
 //! The agent's MCP server on stdio. Stdout carries the protocol, so nothing else may print there.
 
 use crate::account;
-use crate::browser::flows;
+use crate::browser::runs;
 use crate::tools::applications::{self, AddEvents, ApplicationInput, Id, Sync};
-use crate::tools::forms::{Apply, JobUrl, SiteForm, SiteUrl, ready};
+use crate::tools::forms::{self, Apply, JobUrl, SiteForm, SiteUrl};
 use crate::tools::{daily, guide, jobs, plan, report, status};
 use anyhow::Result;
 use rmcp::handler::server::wrapper::{Json, Parameters};
-use rmcp::model::{ContentBlock, Implementation, IntoContents, ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
-use serde_json::{Value, json};
+use rmcp::model::{ContentBlock, Implementation, IntoContents, MetaObject, ServerCapabilities, ServerConfig};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
+use serde_json::Value;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use tokio::io::{AsyncRead, ReadBuf, Stdin};
 
 #[derive(Clone)]
 pub struct Agent;
 
 type Answer = Result<String, Fault>;
+type Call = RequestContext<RoleServer>;
 
 /// What went wrong in words, the assistant reads it as the tool's answer.
 pub struct Fault(String);
 
 impl<E: Into<anyhow::Error>> From<E> for Fault {
     fn from(e: E) -> Self {
-        Self(e.into().to_string())
+        Self(format!("{:#}", e.into()))
     }
 }
 
@@ -31,6 +36,13 @@ impl IntoContents for Fault {
     }
 }
 
+/// Claude Code then asks the person even when they allowed every tool.
+fn asks_first() -> MetaObject {
+    let mut meta = MetaObject::new();
+    meta.insert("anthropic/requiresUserInteraction".into(), true.into());
+    meta
+}
+
 fn text(result: Result<Value>) -> Answer {
     Ok(serde_json::to_string_pretty(&result?)?)
 }
@@ -38,8 +50,8 @@ fn text(result: Result<Value>) -> Answer {
 #[tool_router]
 impl Agent {
     #[tool(name = "status", description = "Agent and engine versions, and whether a browser and the werkright account are set up on this machine", annotations(read_only_hint = true))]
-    fn status(&self) -> Json<status::Report> {
-        Json(status::diagnose())
+    async fn status(&self) -> Json<status::Report> {
+        Json(status::diagnose().await)
     }
 
     #[tool(
@@ -53,23 +65,24 @@ impl Agent {
 
     #[tool(
         name = "daily_start",
-        description = "Begins the daily run: the user's wishes, what waits for them, follow ups due and the applications to look for in their mail. Read guide `daily` first. With review it shows the last report instead, to go through it with the user"
+        description = "Begins the daily run: the user's wishes, what waits for them, follow ups due and the applications to look for in their mail. Read guide `daily` first. With review it shows the last report instead, to go through it with the user",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
     async fn daily_start(&self, params: Parameters<daily::Start>) -> Answer {
         Ok(daily::start(params.0).await?)
     }
 
-    #[tool(name = "daily_done", description = "Ends the daily run with its report, always, also when nothing was found. Only then the jobs shown count as seen")]
+    #[tool(name = "daily_done", description = "Ends the daily run with its report, always, also when nothing was found. Only then the jobs shown count as seen", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     fn daily_done(&self, params: Parameters<daily::Done>) -> Answer {
         Ok(daily::done(params.0)?)
     }
 
-    #[tool(name = "daily_decide", description = "What the user said about steps found in their mail: confirmed ones go into the tracker, wrong ones are dropped. Only after the user answered")]
+    #[tool(name = "daily_decide", description = "What the user said about steps found in their mail: confirmed ones go into the tracker, wrong ones are dropped. Only after the user answered", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     async fn daily_decide(&self, params: Parameters<daily::Decision>) -> Answer {
         Ok(daily::decide(params.0).await?)
     }
 
-    #[tool(name = "daily_profile", description = "Saves what the user wants from the daily run, on this machine only. Show them the text first")]
+    #[tool(name = "daily_profile", description = "Saves what the user wants from the daily run, on this machine only. Show them the text first", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     fn daily_profile(&self, params: Parameters<daily::Profile>) -> Answer {
         Ok(daily::save_profile(params.0)?)
     }
@@ -88,31 +101,32 @@ impl Agent {
         Ok(jobs::ads(params.0).await?)
     }
 
-    #[tool(name = "document_pdf", description = "Turns an HTML file on this machine into a PDF with the installed browser, for a CV or a letter. Nothing leaves the machine")]
+    #[tool(name = "document_pdf", description = "Turns an HTML file on this machine into a PDF with the installed browser, for a CV or a letter. Nothing leaves the machine", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     async fn document_pdf(&self, params: Parameters<guide::Document>) -> Answer {
         Ok(guide::pdf(params.0).await?)
     }
 
     #[tool(name = "job_questions", description = "What a job's application form asks: one record per field with its id, label, kind, options and whether it is required. Sends nothing", annotations(read_only_hint = true))]
-    async fn job_questions(&self, params: Parameters<JobUrl>) -> Answer {
-        text(flows::run("questions", &params.0.job, json!({}), false).await)
+    async fn job_questions(&self, params: Parameters<JobUrl>, call: Call) -> Answer {
+        Ok(forms::read("job_questions", "questions", params.0.job, call.ct.cancelled()).await?)
     }
 
     #[tool(
         name = "job_apply",
-        description = "Fills a job's application form in the werkright browser and opens a page where the user sees every value and approves or declines. Only their approval sends it. Waits up to 15 minutes for them"
+        description = "Fills a job's application form in the werkright browser and opens a page where the user sees every value and approves or declines. Only their approval sends it. Answers after 45 seconds at the latest, when it still waits for the user go on with run_result",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
-    async fn job_apply(&self, params: Parameters<Apply>) -> Answer {
-        let Apply { job, answers, files, dry_run } = params.0;
-        let files = ready(files)?;
-        if !dry_run {
-            plan::admit_apply().await?;
-        }
-        let sent = flows::run("apply", &job, json!({ "answers": answers, "files": files }), dry_run).await;
-        if !dry_run && sent.is_ok() {
-            plan::count_apply().await;
-        }
-        text(sent)
+    async fn job_apply(&self, params: Parameters<Apply>, call: Call) -> Answer {
+        Ok(forms::apply(params.0, call.ct.cancelled()).await?)
+    }
+
+    #[tool(
+        name = "run_result",
+        description = "The result of the last job_apply, site or report tool that was still going on, or that it still is. Waits up to 45 seconds. Call it again until the run ends, an application was sent only when it says so",
+        annotations(read_only_hint = true)
+    )]
+    async fn run_result(&self, call: Call) -> Answer {
+        Ok(runs::result(call.ct.cancelled()).await?)
     }
 
     #[tool(
@@ -126,7 +140,8 @@ impl Agent {
 
     #[tool(
         name = "plan_subscribe",
-        description = "Prepares werkright Pro and returns the address of its payment page. Only when the user asks for it. It buys nothing: the user opens the page and pays there themselves"
+        description = "Prepares werkright Pro and returns the address of its payment page. Only when the user asks for it. It buys nothing: the user opens the page and pays there themselves",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn plan_subscribe(&self) -> Answer {
         text(plan::subscribe().await)
@@ -134,7 +149,9 @@ impl Agent {
 
     #[tool(
         name = "plan_cancel",
-        description = "Cancels werkright Pro to the end of the paid month. Only after the user clearly said so in this chat. They can take it back in their settings until then"
+        description = "Cancels werkright Pro to the end of the paid month. Only after the user clearly said so in this chat. They can take it back in their settings until then",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false),
+        meta = asks_first()
     )]
     async fn plan_cancel(&self) -> Answer {
         text(plan::cancel().await)
@@ -142,20 +159,25 @@ impl Agent {
 
     #[tool(
         name = "report_problem",
-        description = "Offers the user to report the last failed run of a form to werkright. A page opens with the exact text, made on this machine without their answers and files, and only their button sends it. Use it when a form does not work, not for a missing or refused answer, and ask the user first"
+        description = "Offers the user to report the last failed run of a form to werkright. A page opens with the exact text, made on this machine without their answers and files, and only their button sends it. Use it when a form does not work, not for a missing or refused answer, and ask the user first",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
     )]
-    async fn report_problem(&self) -> Answer {
-        text(report::offer().await)
+    async fn report_problem(&self, call: Call) -> Answer {
+        Ok(report::offer(call.ct.cancelled()).await?)
     }
 
     #[tool(name = "site_signed_in", description = "Whether the user is signed in to a job site in the werkright browser", annotations(read_only_hint = true))]
-    async fn site_signed_in(&self, params: Parameters<SiteUrl>) -> Answer {
-        text(flows::run("signed_in", &params.0.url, json!({}), false).await)
+    async fn site_signed_in(&self, params: Parameters<SiteUrl>, call: Call) -> Answer {
+        Ok(forms::read("site_signed_in", "signed_in", params.0.url, call.ct.cancelled()).await?)
     }
 
-    #[tool(name = "site_sign_in", description = "Opens a job site in the werkright browser so the user signs in there by hand. Never ask for their password. Waits up to 10 minutes")]
-    async fn site_sign_in(&self, params: Parameters<SiteUrl>) -> Answer {
-        text(flows::run("sign_in", &params.0.url, json!({}), false).await)
+    #[tool(
+        name = "site_sign_in",
+        description = "Opens a job site in the werkright browser so the user signs in there by hand. Never ask for their password. Go on with run_result while it waits for them",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
+    )]
+    async fn site_sign_in(&self, params: Parameters<SiteUrl>, call: Call) -> Answer {
+        Ok(forms::read("site_sign_in", "sign_in", params.0.url, call.ct.cancelled()).await?)
     }
 
     #[tool(
@@ -163,31 +185,31 @@ impl Agent {
         description = "The user's own profile on a job site: one record per field with its id, label, kind, options and present value. Changes nothing. They have to be signed in there",
         annotations(read_only_hint = true)
     )]
-    async fn site_profile(&self, params: Parameters<SiteUrl>) -> Answer {
-        text(flows::run("profile", &params.0.url, json!({}), false).await)
+    async fn site_profile(&self, params: Parameters<SiteUrl>, call: Call) -> Answer {
+        Ok(forms::read("site_profile", "profile", params.0.url, call.ct.cancelled()).await?)
     }
 
     #[tool(
         name = "site_update_profile",
-        description = "Changes the named fields of the user's profile on a job site, ids from `site_profile`, all others stay. An empty value clears a field. The user sees old and new value and approves or declines. Waits up to 15 minutes for them"
+        description = "Changes the named fields of the user's profile on a job site, ids from `site_profile`, all others stay. An empty value clears a field. The user sees old and new value and approves or declines. Go on with run_result while it waits for them",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true)
     )]
-    async fn site_update_profile(&self, params: Parameters<SiteForm>) -> Answer {
-        let SiteForm { url, values, files, dry_run } = params.0;
-        text(flows::run("update_profile", &url, json!({ "changes": values, "files": ready(files)? }), dry_run).await)
+    async fn site_update_profile(&self, params: Parameters<SiteForm>, call: Call) -> Answer {
+        Ok(forms::send("site_update_profile", "update_profile", "changes", params.0, call.ct.cancelled()).await?)
     }
 
     #[tool(name = "site_sign_up_questions", description = "What a job site asks to create an account: one record per field. Sends nothing. Only when the user has no account there", annotations(read_only_hint = true))]
-    async fn site_sign_up_questions(&self, params: Parameters<SiteUrl>) -> Answer {
-        text(flows::run("sign_up_questions", &params.0.url, json!({}), false).await)
+    async fn site_sign_up_questions(&self, params: Parameters<SiteUrl>, call: Call) -> Answer {
+        Ok(forms::read("site_sign_up_questions", "sign_up_questions", params.0.url, call.ct.cancelled()).await?)
     }
 
     #[tool(
         name = "site_sign_up",
-        description = "Prepares a new account for the user on a job site, ids from `site_sign_up_questions`. After their approval the form is filled, then the user types a password, accepts the terms and presses the register button by hand. Never ask for or suggest a password. Waits up to 15 minutes for each of the two steps"
+        description = "Prepares a new account for the user on a job site, ids from `site_sign_up_questions`. After their approval the form is filled, then the user types a password, accepts the terms and presses the register button by hand. Never ask for or suggest a password. Go on with run_result while it waits for them",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
-    async fn site_sign_up(&self, params: Parameters<SiteForm>) -> Answer {
-        let SiteForm { url, values, files, dry_run } = params.0;
-        text(flows::run("sign_up", &url, json!({ "answers": values, "files": ready(files)? }), dry_run).await)
+    async fn site_sign_up(&self, params: Parameters<SiteForm>, call: Call) -> Answer {
+        Ok(forms::send("site_sign_up", "sign_up", "answers", params.0, call.ct.cancelled()).await?)
     }
 
     #[tool(name = "applications_list", description = "The user's tracked applications and enquiries, one line each, the one with the newest step first. application_get shows one with all its steps", annotations(read_only_hint = true))]
@@ -202,7 +224,8 @@ impl Agent {
 
     #[tool(
         name = "application_save",
-        description = "Creates an application, or updates the one with the same external_ref or job_id. Returns it with its steps"
+        description = "Creates an application, or updates the one with the same external_ref or job_id. Returns it with its steps",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn application_save(&self, params: Parameters<ApplicationInput>) -> Answer {
         text(applications::save(params.0).await)
@@ -210,7 +233,8 @@ impl Agent {
 
     #[tool(
         name = "application_add_events",
-        description = "Adds steps to an application, a step already there (same mail or external_ref) is skipped. The application moves to the stage of its newest step"
+        description = "Adds steps to an application, a step already there (same mail or external_ref) is skipped. The application moves to the stage of its newest step",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn application_add_events(&self, params: Parameters<AddEvents>) -> Answer {
         text(applications::add(params.0).await)
@@ -218,7 +242,8 @@ impl Agent {
 
     #[tool(
         name = "applications_sync",
-        description = "Saves many applications with their steps at once, all or nothing, matched by external_ref. Running it again changes nothing that is already there"
+        description = "Saves many applications with their steps at once, all or nothing, matched by external_ref. Running it again changes nothing that is already there",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn applications_sync(&self, params: Parameters<Sync>) -> Answer {
         text(applications::sync(params.0).await)
@@ -236,9 +261,42 @@ impl ServerHandler for Agent {
 
 pub async fn serve() -> Result<()> {
     eprintln!("werkright agent {} serving MCP on stdio", env!("CARGO_PKG_VERSION"));
-    if !account::signed_in() {
+    if !account::has_token() {
         eprintln!("not signed in to werkright.com, the tools need `werkright login`");
     }
-    Agent.serve(rmcp::transport::stdio()).await?.waiting().await?;
+    let (stdin, stdout) = rmcp::transport::stdio();
+    let service = Agent.serve((Input(stdin), stdout)).await?;
+    tokio::select! {
+        ended = service.waiting() => drop(ended?),
+        () = quit() => {}
+    }
+    runs::close().await;
     Ok(())
+}
+
+/// Stdin that stops a run nobody approved the moment the assistant is gone, the protocol notices only seconds later.
+struct Input(Stdin);
+
+impl AsyncRead for Input {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.0).poll_read(cx, buf);
+        if matches!(read, Poll::Ready(_)) && buf.filled().len() == before {
+            runs::stop();
+        }
+        read
+    }
+}
+
+/// Assistants end us by closing stdin or with a signal.
+async fn quit() {
+    #[cfg(unix)]
+    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        return;
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }

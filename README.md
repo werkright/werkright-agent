@@ -33,9 +33,12 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 - Sign in to your werkright account through OAuth. The agent never sees passwords for job sites.
 - What to do on a job site comes from the werkright API as a site flow, signed, one site at a time, and runs in the [sitedriver](https://github.com/werkright/sitedriver) engine. The agent runs nothing that is not signed by werkright. A fix to a site reaches you on the next run without updating the agent.
 - It starts your installed Chrome, Edge, Brave or Chromium with a profile of its own, separate from your everyday one and without an extension. You sign in to a job site there once, by hand.
-- Before anything is sent a page opens in your everyday browser with every value and a picture of the form. It is sent only when you press the button there. A dry run stops before that step.
+- Before anything is sent a page opens in your everyday browser with every value. It is sent only when you press the button there, with the files as they were when the page opened. The page stays and says whether it was sent. A dry run stops before that step.
 - When a form fails, your assistant can offer you a report. It is made on your machine without your answers and files, you see the exact text first, and it is sent only when you press the button.
 - A mail that moves an application is identified by a hash of its Message-ID made on your machine, the mail itself is never sent.
+
+- What you approved is written down on your machine before it is sent, in the agent's folder under `sent`. An application to a job you applied to before is refused unless you ask for it again.
+- One assistant at a time uses the agent's browser. When you close the assistant, a page nobody answered ends, an approved application is finished first.
 
 ## Tools
 
@@ -47,6 +50,7 @@ Add it to Claude Code with `claude mcp add werkright -- werkright mcp`.
 | `document_pdf` | turns the CV or letter your assistant wrote into a PDF, on your machine |
 | `job_questions` | what a job's application form asks, for a job by its number or page on werkright |
 | `job_apply` | fills the form and sends it after your approval, or stops before it as a dry run |
+| `run_result` | how a run that waited for you ended |
 | `plan_status`, `plan_subscribe`, `plan_cancel` | shows your werkright plan, opens its payment page, where only you can pay, and cancels it |
 | `report_problem` | offers you to report the last failed form, you read the text and press the button |
 | `site_sign_in`, `site_signed_in` | you sign in to a job site by hand, or the agent checks that you are |
