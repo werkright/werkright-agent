@@ -98,28 +98,4 @@ jobs:
 
   winget:
     needs: publish
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS -D .
-          mkdir manifest
-          for file in packaging/winget/*; do packaging/render.sh "${GITHUB_REF_NAME#v}" SHA256SUMS "$file" > "manifest/$(basename "$file")"; done
-      - shell: pwsh
-        run: |
-          winget settings --enable LocalManifestFiles
-          winget validate --manifest manifest
-          if ($LASTEXITCODE) { exit 1 }
-          winget install --manifest manifest --accept-package-agreements --accept-source-agreements --disable-interactivity
-          if ($LASTEXITCODE) { exit 1 }
-          & (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Links\werkright.exe","$env:ProgramFiles\WinGet\Links\werkright.exe" -ErrorAction SilentlyContinue | Select-Object -First 1) --version
-          if ($LASTEXITCODE) { exit 1 }
-      # Handed in by hand to microsoft/winget-pkgs.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: winget-manifest
-          path: manifest/*
+    uses: ./.github/workflows/winget.yml

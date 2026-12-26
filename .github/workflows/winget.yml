@@ -1,0 +1,40 @@
+name: Winget
+# Makes the manifest of the newest release and installs it once.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG=$(gh release view --json tagName -q .tagName)
+          gh release download "$TAG" -p SHA256SUMS -D .
+          mkdir manifest
+          for file in packaging/winget/*; do packaging/render.sh "${TAG#v}" SHA256SUMS "$file" > "manifest/$(basename "$file")"; done
+      - shell: pwsh
+        run: |
+          winget settings --enable LocalManifestFiles
+          # Warnings end with an error code too.
+          $said = winget validate --manifest manifest | Out-String
+          $said
+          if ($said -notmatch "validation succeeded") { exit 1 }
+          winget install --manifest manifest --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE) { exit 1 }
+          & (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Links\werkright.exe","$env:ProgramFiles\WinGet\Links\werkright.exe" -ErrorAction SilentlyContinue | Select-Object -First 1) --version
+          if ($LASTEXITCODE) { exit 1 }
+      # Handed in by hand to microsoft/winget-pkgs.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winget-manifest
+          path: manifest/*
