@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use sitedriver::chrome::{Chrome, Config};
 use sitedriver::journal::Journaling;
 use sitedriver::runner::Site;
-use sitedriver::runtime::{Failure, Host, Tidy};
+use sitedriver::runtime::{Failure, Host, Tidy, Trace};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{File, TryLockError};
@@ -113,6 +113,7 @@ pub struct Broken {
     pub flow: &'static str,
     pub input: Value,
     pub failure: Failure,
+    pub trace: Trace,
 }
 
 pub struct Ended {
@@ -264,7 +265,7 @@ async fn on_this_thread(dir: &Path, flow: &'static str, name: String, revision: 
             };
             said_to_person = if page.refused() || (page.stopped() && !sends) { texts().nothing_sent.into() } else { f.message.clone() };
             if f.kind != "NotApproved" && !page.refused() && !page.stopped() {
-                broken = Some(Broken { site: name.clone(), revision, flow, input, failure: f });
+                broken = Some(Broken { site: name.clone(), revision, flow, input, failure: f, trace: host.trace() });
             }
             (if open { State::Unclear } else { State::NotSent }, Err(anyhow::anyhow!(error)))
         }

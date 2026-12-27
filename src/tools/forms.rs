@@ -81,12 +81,12 @@ async fn run(tool: &'static str, order: Order, stopped: impl Future<Output = ()>
         if counted {
             plan::admit_apply().await?;
         }
-        let ended = flows::run(order, page).await?;
+        let ended = flows::run(order, page.clone()).await?;
         if counted && !matches!(ended.state, State::NotSent) {
             plan::count_apply().await;
         }
         match &ended.broken {
-            Some(broken) => report::keep(broken),
+            Some(broken) => report::failed(broken, page),
             None => report::forget(),
         }
         Ok(serde_json::to_string_pretty(&ended.result?)?)

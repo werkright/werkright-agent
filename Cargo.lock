@@ -3302,9 +3302,9 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "sitedriver"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78b2d6e17f4a53125a40f189036926764e766494a7b253eb0d34b6eb8009497a"
+checksum = "4f120d58e1b7bc4974ab5c3138476cb237890fbe0d8bbe75fbde8fd97d18df16"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3333,9 +3333,9 @@ dependencies = [
 
 [[package]]
 name = "sitedriver-browser"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "772695bb29b94b206163aaf32916a6c69ddb3d856f5e1eb28b0b2c18a4f56b77"
+checksum = "871e855172ef1a883a471245fa03282143d2f48ff5e638ee9aa40670e3501216"
 dependencies = [
  "anyhow",
  "chromey",
@@ -4087,7 +4087,7 @@ dependencies = [
 
 [[package]]
 name = "werkright-agent"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

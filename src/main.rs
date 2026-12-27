@@ -6,8 +6,8 @@ mod texts;
 mod tools;
 
 use anyhow::Result;
-use clap::{CommandFactory, Parser, Subcommand};
-use tools::{daily, status};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use tools::{daily, report, status};
 
 #[derive(Parser)]
 #[command(name = "werkright", version, about = "Runs werkright site flows in your own browser, nothing is sent without your approval")]
@@ -24,10 +24,18 @@ enum Cmd {
     Status,
     /// Show the last daily run, exits non zero when none finished in the last day.
     Daily,
+    /// Whether failed forms are reported to werkright without asking each time, without the page, the message and your answers.
+    Reports { choice: Choice },
     /// Connect this agent to your werkright account: approve it in the browser once.
     Login,
     /// Forget this machine's werkright token. Disconnect it in the account settings to revoke it.
     Logout,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Choice {
+    On,
+    Off,
 }
 
 fn main() -> Result<()> {
@@ -77,6 +85,7 @@ async fn run(cmd: Cmd) -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Reports { choice } => report::choose(matches!(choice, Choice::On)),
         Cmd::Login => account::login(true).await,
         Cmd::Logout => account::logout(),
         Cmd::Status => {

@@ -79,6 +79,11 @@ impl Page {
         self.view.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether the person still has the page open.
+    pub fn open(&self) -> bool {
+        self.view().loaded.is_some_and(|at| at.elapsed() < STILL_OPEN)
+    }
+
     /// Whether the person is asked right now.
     pub fn asking(&self) -> bool {
         self.view().ask.is_some()
@@ -160,10 +165,15 @@ impl Page {
         view.over = true;
     }
 
+    /// How the run ended, as `end` was told.
+    pub fn ended(&self) -> (String, String) {
+        let view = self.view();
+        (view.title.clone(), view.body.strip_suffix(&line(texts().close)).unwrap_or(&view.body).into())
+    }
+
     /// Waits a moment for an open page to load the end, before the program quits.
     pub async fn told(&self) {
-        let open = self.view().loaded.is_some_and(|at| at.elapsed() < STILL_OPEN);
-        if open {
+        if self.open() {
             let _ = tokio::time::timeout(STILL_OPEN, self.told.notified()).await;
         }
     }
@@ -171,7 +181,7 @@ impl Page {
     /// Opens the page in the person's own browser, unless it is still open there.
     async fn show(self: &Arc<Self>) -> Result<(), String> {
         let address = self.address.get_or_try_init(|| self.serve()).await?;
-        if self.view().loaded.is_some_and(|at| at.elapsed() < STILL_OPEN) {
+        if self.open() {
             return Ok(());
         }
         open(address).await
