@@ -87,7 +87,12 @@ async fn run(tool: &'static str, order: Order, stopped: impl Future<Output = ()>
         }
         match &ended.broken {
             Some(broken) => report::failed(broken, page),
-            None => report::forget(),
+            None => {
+                report::forget();
+                if page.open() {
+                    tokio::spawn(async move { report::consent(&page).await });
+                }
+            }
         }
         Ok(serde_json::to_string_pretty(&ended.result?)?)
     })

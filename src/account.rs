@@ -1,9 +1,10 @@
 //! The user's werkright account: sign in with OAuth code and PKCE to a loopback address (RFC 8252), the token in a
 //! file only the user can read, and calls to the account through the website's agent routes.
 
-use crate::browser::page::{self, secret};
+use crate::browser::page::{self, Page, secret};
 use crate::loopback::{Loopback, Request};
 use crate::texts::{locale, texts};
+use crate::tools::report;
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -21,6 +22,8 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 
 /// How long `login` waits for the user to approve in the browser.
 const LOGIN_WAIT: Duration = Duration::from_secs(300);
+/// How long `werkright login` stays for the question that follows on the same page.
+const QUESTION_WAIT: Duration = Duration::from_secs(120);
 
 pub fn site() -> String {
     std::env::var("WERKRIGHT_URL").unwrap_or_else(|_| "https://werkright.com".into()).trim_end_matches('/').to_string()
@@ -100,9 +103,22 @@ pub async fn login(terminal: bool) -> Result<()> {
         save_token(answer["access_token"].as_str().context("no access_token in the answer")?)
     };
     let done = exchange.await;
-    tab.answer("200 OK", "", &page::line(if done.is_ok() { texts().connected } else { texts().login_failed })).await;
-    done?;
+    if let Err(e) = done {
+        tab.answer("200 OK", "", &page::line(texts().login_failed)).await;
+        return Err(e);
+    }
     eprintln!("{} {}", texts().signed_in, token_file()?.display());
+    let page = Page::new(texts().agent_title.into());
+    page.end(texts().agent_title, page::line(texts().connected));
+    page.take(tab).await.map_err(anyhow::Error::msg)?;
+    let asked = tokio::spawn(async move {
+        report::consent(&page).await;
+        page.told().await;
+    });
+    // The assistant goes on at once, a command in the terminal would take the page with it.
+    if terminal {
+        let _ = tokio::time::timeout(QUESTION_WAIT, asked).await;
+    }
     Ok(())
 }
 

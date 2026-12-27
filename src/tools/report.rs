@@ -151,14 +151,24 @@ async fn ask(page: &Arc<Page>, title: String, above: String, report: Report) -> 
         return Err(e);
     }
     forget();
-    if choice().is_none() {
-        let yes = page.ask(texts().report_sent.into(), above.clone() + &page::line(texts().report_always), texts().report_always_yes, texts().report_always_no, ANSWER_WAIT).await;
-        if let Ok(yes) = yes {
-            choose(yes)?;
-        }
-    }
     page.end(texts().report_sent, above);
+    consent(page).await;
     Ok(true)
+}
+
+/// Asks once, below what the page says at its end, whether later failures may be reported on their own.
+pub async fn consent(page: &Arc<Page>) {
+    if choice().is_some() {
+        return;
+    }
+    let (title, said) = page.ended();
+    let answer = page.ask(title.clone(), said.clone() + &page::line(texts().report_always), texts().report_always_yes, texts().report_always_no, ANSWER_WAIT).await;
+    page.end(&title, said);
+    if let Ok(yes) = answer
+        && let Err(e) = choose(yes)
+    {
+        eprintln!("{e:#}");
+    }
 }
 
 pub fn forget() {

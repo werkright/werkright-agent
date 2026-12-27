@@ -2,7 +2,7 @@
 //! per run, it stays until the run is over and says how it ended. No tool answers it. A program that controls the
 //! person's own browser or reads their processes could, the page cannot prevent that.
 
-use crate::loopback::Loopback;
+use crate::loopback::{Loopback, Request};
 use crate::texts::{locale, texts};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -24,6 +24,8 @@ struct View {
     /// The buttons and who waits for them.
     ask: Option<(String, oneshot::Sender<bool>)>,
     over: bool,
+    /// The browser got the page as it is at its end.
+    shown: bool,
     /// When a browser last loaded the page.
     loaded: Option<Instant>,
 }
@@ -65,7 +67,7 @@ impl Page {
     pub fn new(title: String) -> Arc<Self> {
         Arc::new(Self {
             home: Handle::current(),
-            view: Mutex::new(View { title, body: line(texts().working), ask: None, over: false, loaded: None }),
+            view: Mutex::new(View { title, body: line(texts().working), ask: None, over: false, shown: false, loaded: None }),
             address: OnceCell::new(),
             stopped: AtomicBool::new(false),
             stop: Notify::new(),
@@ -135,6 +137,7 @@ impl Page {
             view.title = title;
             view.body = body + &buttons;
             view.ask = Some((key, sender));
+            view.over = false;
         }
         let answer = async {
             self.show().await?;
@@ -163,6 +166,7 @@ impl Page {
         view.body = body + &line(texts().close);
         view.ask = None;
         view.over = true;
+        view.shown = false;
     }
 
     /// How the run ended, as `end` was told.
@@ -174,7 +178,16 @@ impl Page {
     /// Waits a moment for an open page to load the end, before the program quits.
     pub async fn told(&self) {
         if self.open() {
-            let _ = tokio::time::timeout(STILL_OPEN, self.told.notified()).await;
+            let shown = async {
+                loop {
+                    let told = self.told.notified();
+                    if self.view().shown {
+                        return;
+                    }
+                    told.await;
+                }
+            };
+            let _ = tokio::time::timeout(STILL_OPEN, shown).await;
         }
     }
 
@@ -185,6 +198,14 @@ impl Page {
             return Ok(());
         }
         open(address).await
+    }
+
+    /// Goes on in a tab the person has open already, instead of a new one.
+    pub async fn take(self: &Arc<Self>, tab: Request) -> Result<(), String> {
+        let address = self.address.get_or_try_init(|| self.serve()).await?;
+        self.view().loaded = Some(Instant::now());
+        tab.answer("303 See Other", &format!("location: {address}\r\n"), "").await;
+        Ok(())
     }
 
     async fn serve(self: &Arc<Self>) -> Result<String, String> {
@@ -212,8 +233,11 @@ impl Page {
                         let (html, over) = page.html();
                         request.answer("200 OK", "", &html).await;
                         if over {
+                            page.view().shown = true;
                             page.told.notify_one();
                             last.get_or_insert(tokio::time::Instant::now() + LINGER);
+                        } else {
+                            last = None;
                         }
                     }
                 }
