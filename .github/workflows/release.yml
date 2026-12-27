@@ -60,11 +60,43 @@ jobs:
           name: werkright-${{ matrix.name }}
           path: out/*
 
+  # One click for Claude Desktop, all three systems in one file.
+  bundle:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: built
+          merge-multiple: true
+      - run: |
+          command -v llvm-lipo || { sudo apt-get update -qq && sudo apt-get install -y -qq llvm && sudo ln -sf "$(ls /usr/bin/llvm-lipo-* /usr/lib/llvm-*/bin/llvm-lipo 2>/dev/null | head -1)" /usr/local/bin/llvm-lipo; }
+          packaging/mcpb/build.sh "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" built werkright.mcpb
+          node packaging/mcpb/test.mjs werkright.mcpb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: werkright-mcpb
+          path: werkright.mcpb
+
+  bundle-starts:
+    needs: bundle
+    strategy:
+      matrix:
+        os: [windows-2025, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: werkright-mcpb
+      - run: node packaging/mcpb/test.mjs werkright.mcpb
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
-    needs: build
+    needs: [build, bundle-starts]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8

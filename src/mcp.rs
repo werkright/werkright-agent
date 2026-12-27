@@ -1,17 +1,20 @@
 //! The agent's MCP server on stdio. Stdout carries the protocol, so nothing else may print there.
 
 use crate::account;
+use crate::browser::page::Page;
 use crate::browser::runs;
+use crate::texts::texts;
 use crate::tools::applications::{self, AddEvents, ApplicationInput, Id, Sync};
 use crate::tools::forms::{self, Apply, JobUrl, SiteForm, SiteUrl};
 use crate::tools::{daily, guide, jobs, plan, report, status};
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{ContentBlock, Implementation, IntoContents, MetaObject, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use serde_json::Value;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, ReadBuf, Stdin};
 
@@ -61,6 +64,21 @@ impl Agent {
     )]
     fn guide(&self, params: Parameters<guide::About>) -> String {
         guide::text(params.0.topic).into()
+    }
+
+    #[tool(
+        name = "account_sign_in",
+        description = "Connects this agent to the user's werkright account. Opens werkright.com in their browser, where they sign in or register and approve it themselves. Call it when a tool says they are not signed in. Go on with run_result while it waits for them",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn account_sign_in(&self, call: Call) -> Answer {
+        let job = |page: Arc<Page>| async move {
+            tokio::select! {
+                done = account::login(false) => done.map(|()| "signed in".into()),
+                () = page.stopping() => bail!("the sign in was stopped"),
+            }
+        };
+        Ok(runs::start("account_sign_in", texts().agent_title.into(), call.ct.cancelled(), job).await?)
     }
 
     #[tool(
@@ -122,7 +140,7 @@ impl Agent {
 
     #[tool(
         name = "run_result",
-        description = "The result of the last job_apply, site or report tool that was still going on, or that it still is. Waits up to 45 seconds. Call it again until the run ends, an application was sent only when it says so",
+        description = "The result of the last account_sign_in, job_apply, site or report tool that was still going on, or that it still is. Waits up to 45 seconds. Call it again until the run ends, an application was sent only when it says so",
         annotations(read_only_hint = true)
     )]
     async fn run_result(&self, call: Call) -> Answer {
@@ -262,7 +280,7 @@ impl ServerHandler for Agent {
 pub async fn serve() -> Result<()> {
     eprintln!("werkright agent {} serving MCP on stdio", env!("CARGO_PKG_VERSION"));
     if !account::has_token() {
-        eprintln!("not signed in to werkright.com, the tools need `werkright login`");
+        eprintln!("not signed in to werkright.com, the tools need account_sign_in or `werkright login`");
     }
     let (stdin, stdout) = rmcp::transport::stdio();
     let service = Agent.serve((Input(stdin), stdout)).await?;

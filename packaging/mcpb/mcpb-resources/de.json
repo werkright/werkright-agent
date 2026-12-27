@@ -1,0 +1,4 @@
+{
+  "description": "Findet Jobs, hilft bei Lebenslauf und Anschreiben und füllt Bewerbungsformulare in deinem eigenen Browser aus. Ohne deine Freigabe wird nichts gesendet.",
+  "long_description": "Verbindet Claude mit werkright, einer Jobsuche für Deutschland, Österreich, die Schweiz und Großbritannien.\n\nClaude sucht mit dir Jobs, vergleicht die Anzeigen mit deinem Lebenslauf und bereitet die Antworten für das Bewerbungsformular vor. Ausgefüllt wird es in einem Browser auf deinem Computer. Eine Seite zeigt dir jeden Wert und jede Datei, und erst dein Klick dort sendet die Bewerbung ab.\n\nDu brauchst ein kostenloses werkright-Konto und Chrome, Edge, Brave oder Chromium. Schreib nach der Installation „Verbinde werkright“ und bestätige es einmal in deinem Browser."
+}

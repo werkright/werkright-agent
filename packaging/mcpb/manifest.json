@@ -1,0 +1,30 @@
+{
+  "manifest_version": "0.3",
+  "name": "werkright",
+  "display_name": "werkright",
+  "version": "{{VERSION}}",
+  "description": "Finds jobs, helps with your CV and letters, and fills application forms in your own browser. Nothing is sent without your approval.",
+  "long_description": "Connects Claude to werkright, a job search for Germany, Austria, Switzerland and the UK.\n\nClaude searches jobs with you, reads the ads against your CV and prepares the answers for an application form. The form is filled in a browser on your computer. A page shows you every value and file, and only your click there sends it.\n\nYou need a free werkright account and Chrome, Edge, Brave or Chromium. After the installation write \"Connect werkright\" and approve it in your browser once.",
+  "author": { "name": "werkright", "url": "https://werkright.com" },
+  "repository": { "type": "git", "url": "https://github.com/werkright/werkright-agent.git" },
+  "homepage": "https://werkright.com/en/get-agent",
+  "support": "https://github.com/werkright/werkright-agent/issues",
+  "privacy_policies": ["https://werkright.com/en/privacy"],
+  "icon": "icon.png",
+  "license": "AGPL-3.0-only",
+  "keywords": ["jobs", "applications", "cv"],
+  "tools_generated": true,
+  "localization": { "resources": "mcpb-resources/${locale}.json", "default_locale": "en-US" },
+  "server": {
+    "type": "binary",
+    "entry_point": "server/start.sh",
+    "mcp_config": {
+      "command": "/bin/sh",
+      "args": ["${__dirname}/server/start.sh", "mcp"],
+      "platform_overrides": {
+        "win32": { "command": "${__dirname}/server/werkright.exe", "args": ["mcp"] }
+      }
+    }
+  },
+  "compatibility": { "platforms": ["darwin", "win32", "linux"] }
+}

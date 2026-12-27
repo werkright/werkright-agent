@@ -77,7 +77,7 @@ async fn run(cmd: Cmd) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Login => account::login().await,
+        Cmd::Login => account::login(true).await,
         Cmd::Logout => account::logout(),
         Cmd::Status => {
             let report = status::diagnose().await;

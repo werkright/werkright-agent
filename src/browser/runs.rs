@@ -70,7 +70,7 @@ async fn wait(run: &Run, stopped: impl Future<Output = ()>) -> Result<String> {
             Some(Err(e)) => bail!(e),
             None => bail!("the run broke off"),
         },
-        () = tokio::time::sleep(PATIENCE) => Ok(if run.page.asking() {
+        () = tokio::time::sleep(PATIENCE) => Ok(if run.page.asking() || run.tool == "account_sign_in" {
             format!("{} waits for the user, a page is open in their browser. Nothing is wrong. Tell them in one line, then call run_result until it ends. Do not start it again", run.tool)
         } else {
             format!("{} is still going on. Call run_result until it ends. Do not start it again", run.tool)

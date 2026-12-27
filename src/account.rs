@@ -39,7 +39,7 @@ fn token_file() -> Result<PathBuf> {
 
 fn token() -> Result<String> {
     let path = token_file()?;
-    std::fs::read_to_string(&path).map(|t| t.trim().to_string()).map_err(|_| anyhow!("not signed in, run `werkright login`"))
+    std::fs::read_to_string(&path).map(|t| t.trim().to_string()).map_err(|_| anyhow!("not signed in to werkright, call account_sign_in or run `werkright login` in a terminal"))
 }
 
 fn save_token(token: &str) -> Result<()> {
@@ -70,8 +70,9 @@ pub async fn check() -> Result<()> {
     Ok(())
 }
 
-/// Opens the website to approve this agent and waits for the code on a loopback port.
-pub async fn login() -> Result<()> {
+/// Opens the website to approve this agent and waits for the code on a loopback port. `terminal` when the person can read
+/// the address there and open it themselves.
+pub async fn login(terminal: bool) -> Result<()> {
     let random = || secret().map_err(anyhow::Error::msg);
     let verifier = random()?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -86,7 +87,10 @@ pub async fn login() -> Result<()> {
         .append_pair("state", &state)
         .append_pair("name", &name);
     eprintln!("{}\n{url}", texts().login);
-    if page::open(url.as_str()).await.is_err() {
+    if let Err(e) = page::open(url.as_str()).await {
+        if !terminal {
+            bail!(e);
+        }
         eprintln!("{}", texts().login_by_hand);
     }
     let (code, tab) = tokio::time::timeout(LOGIN_WAIT, callback(&mut server, &state)).await.map_err(|_| anyhow!("no approval within 5 minutes"))??;
@@ -138,7 +142,7 @@ async fn send(request: reqwest::RequestBuilder) -> Result<Option<Value>> {
     let status = response.status();
     let text = response.text().await?;
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        bail!("the account refused the token, run `werkright login` again");
+        bail!("werkright refused the sign in, it was ended or is no longer valid. Call account_sign_in or run `werkright login` in a terminal");
     }
     if status == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
