@@ -1,5 +1,5 @@
 name: Release
-# A v* tag publishes the binaries and the packages, a run by hand only builds them.
+# A v* tag publishes the binaries on every channel, a run by hand only builds them.
 on:
   push:
     tags: ["v*"]
@@ -33,9 +33,6 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
       - if: startsWith(github.ref, 'refs/tags/v')
         run: '[ "v$(cargo metadata --no-deps --format-version 1 | jq -r ".packages[0].version")" = "$GITHUB_REF_NAME" ]'
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - run: ./$BIN/werkright --version
       - if: runner.os == 'Windows'
@@ -96,33 +93,65 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     needs: [build, bundle-starts]
     runs-on: ubuntu-24.04
+    environment: release
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
-      - run: cd out && sha256sum * > SHA256SUMS && gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --generate-notes
+      # Once and for all, a second signature would change the file's hash and break the updates of everybody who knows the first.
+      - env:
+          KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq rpm
+          printf '%s\n' "$KEY" | gpg --batch --import
+          id=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')
+          rpmsign --define "__gpg $(command -v gpg)" --define "_gpg_name $id" --addsign out/*.rpm
+          cd out && sha256sum * > SHA256SUMS
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: out/*
+      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # The Homebrew tap and the Scoop bucket fetch the release themselves, their workflows need no key of ours.
-  aur:
+  # What goes to the channels has to come from this workflow, whoever changed the release's files.
+  sums:
     needs: publish
     runs-on: ubuntu-24.04
     steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -D files
+          cd files && sha256sum -c SHA256SUMS
+          for file in *; do gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sums
+          path: files/SHA256SUMS
+
+  aur:
+    needs: sums
+    runs-on: ubuntu-24.04
+    steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: sums
+          path: /tmp
       - env:
           KEY: ${{ secrets.AUR_KEY }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=${GITHUB_REF_NAME#v}
           mkdir -p ~/.ssh && (umask 077 && printf '%s\n' "$KEY" > ~/.ssh/key)
           export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
           # The AUR drops connections from CI runners now and then.
           retry() { for i in 1 2 3 4 5; do "$@" && return; sleep $((i * 20)); done; return 1; }
-          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS -D /tmp
           retry git clone ssh://aur@aur.archlinux.org/werkright-bin.git /tmp/repo
           packaging/render.sh "$VERSION" /tmp/SHA256SUMS packaging/PKGBUILD > /tmp/repo/PKGBUILD
           cd /tmp/repo
@@ -132,6 +161,49 @@ jobs:
           git -c user.name=0-don -c user.email=0-don@users.noreply.github.com commit -m "werkright $VERSION"
           retry git push origin HEAD:master
 
+  # packages.werkright.com, the apt and dnf source. Its file `latest` tells the agents of the version, those from Homebrew and
+  # Scoop ask the tap and the bucket, whose own workflows fetch the release.
+  packages:
+    needs: aur
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils createrepo-c rpm
+          printf '%s\n' "$KEY" | gpg --batch --import
+          # The last releases stay, somebody's list of packages may be two days old. Before 0.1.24 the .rpm files were not signed.
+          for tag in $(gh release list --limit 5 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
+            [ "$(printf 'v0.1.24\n%s\n' "$tag" | sort -V | head -1)" = v0.1.24 ] || continue
+            gh release download "$tag" -p '*.deb' -p '*.rpm' -D "kept/$tag"
+            for file in kept/"$tag"/*; do gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"; done
+          done
+          packaging/linux/site.sh kept "${GITHUB_REF_NAME#v}" site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - uses: actions/deploy-pages@v5
+
+  # The way a user goes, the released file first and the source it brings afterwards.
+  linux:
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:24.04", "fedora:latest", "almalinux:10"]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -v "$PWD/packaging/linux/test.sh:/test.sh:ro" ${{ matrix.image }} sh /test.sh "${GITHUB_REF_NAME#v}"
+
   winget:
-    needs: publish
+    needs: sums
     uses: ./.github/workflows/winget.yml

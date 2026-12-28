@@ -1,10 +1,12 @@
 name: werkright
 version: ${VERSION}
 arch: ${ARCH}
+section: utils
 maintainer: 0-don <0-don@users.noreply.github.com>
 description: |
   Connects your own AI assistant to werkright
-  A CLI and MCP server that finds jobs, fills application forms in your own browser and sends nothing without your approval.
+  A CLI and MCP server that finds jobs, fills application forms in your
+  own browser and sends nothing without your approval.
 homepage: https://werkright.com
 license: AGPL-3.0-only
 contents:
@@ -12,3 +14,30 @@ contents:
     dst: /usr/bin/werkright
     expand: true
     file_info: { mode: 0755 }
+  # The package brings its own source, so apt and dnf get later versions.
+  - src: packaging/linux/werkright.sources
+    dst: /etc/apt/sources.list.d/werkright.sources
+    type: config|noreplace
+    packager: deb
+  - src: packaging/linux/werkright.gpg
+    dst: /usr/share/werkright/werkright.gpg
+    packager: deb
+  - src: packaging/linux/channel-deb
+    dst: /usr/share/werkright/channel
+    packager: deb
+  - src: packaging/linux/werkright.repo
+    dst: /etc/yum.repos.d/werkright.repo
+    type: config|noreplace
+    packager: rpm
+  - src: packaging/linux/channel-rpm
+    dst: /usr/share/werkright/channel
+    packager: rpm
+overrides:
+  # The glibc of the runner that builds the binary.
+  deb:
+    depends: ["libc6 (>= 2.35)"]
+    scripts:
+      postinstall: packaging/linux/postinst.sh
+      postremove: packaging/linux/postrm.sh
+  rpm:
+    depends: ["glibc >= 2.35"]

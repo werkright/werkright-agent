@@ -7,6 +7,7 @@ use crate::texts::texts;
 use crate::tools::applications::{self, AddEvents, ApplicationInput, Id, Sync};
 use crate::tools::forms::{self, Apply, JobUrl, SiteForm, SiteUrl};
 use crate::tools::{daily, guide, jobs, plan, report, status};
+use crate::update;
 use anyhow::{Result, bail};
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{ContentBlock, Implementation, IntoContents, MetaObject, ServerCapabilities, ServerConfig};
@@ -282,6 +283,7 @@ pub async fn serve() -> Result<()> {
     if !account::has_token() {
         eprintln!("not signed in to werkright.com, the tools need account_sign_in or `werkright login`");
     }
+    tokio::spawn(update::look());
     let (stdin, stdout) = rmcp::transport::stdio();
     let service = Agent.serve((Input(stdin), stdout)).await?;
     tokio::select! {

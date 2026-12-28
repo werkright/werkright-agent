@@ -3,6 +3,7 @@
 //! person's own browser or reads their processes could, the page cannot prevent that.
 
 use crate::loopback::{Loopback, Request};
+use crate::update;
 use crate::texts::{locale, texts};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -267,10 +268,12 @@ impl Page {
         // While the run works the page looks for news, a question stays as it is.
         let news = if view.ask.is_none() && !view.over { "<meta http-equiv=\"refresh\" content=\"2\">" } else { "" };
         let title = escape(&view.title);
+        let newer = update::newer().map(|version| format!("<footer>werkright {version} {} <a href=\"{}\" target=\"_blank\">{}</a></footer>", texts().is_out, update::PAGE, texts().how_to_update));
         let html = format!(
-            "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">{news}<title>{title}</title><style>{STYLE}</style><main><h1>{title}</h1>{}</main></html>",
+            "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">{news}<title>{title}</title><style>{STYLE}</style><main><h1>{title}</h1>{}{}</main></html>",
             locale(),
-            view.body
+            view.body,
+            newer.unwrap_or_default()
         );
         (html, view.over)
     }

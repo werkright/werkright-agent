@@ -1,0 +1,9 @@
+[werkright]
+name=werkright
+baseurl=https://packages.werkright.com/rpm
+enabled=1
+gpgcheck=1
+repo_gpgcheck=0
+skip_if_unavailable=1
+metadata_expire=6h
+gpgkey=https://packages.werkright.com/werkright.asc

@@ -18,5 +18,6 @@ sha256sums_aarch64=('{{linux-arm64.tar.gz}}')
 
 package() {
   install -Dm755 werkright "$pkgdir/usr/bin/werkright"
+  echo aur | install -Dm644 /dev/stdin "$pkgdir/usr/share/werkright/channel"
   install -Dm644 README.md "$pkgdir/usr/share/doc/werkright/README.md"
 }

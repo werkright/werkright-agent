@@ -1,12 +1,15 @@
 //! What the agent needs on this machine: a Chromium browser and the werkright account.
 
-use crate::{account, browser};
+use crate::{account, browser, update};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Report {
     pub agent: String,
+    /// A newer version and how the user gets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<String>,
     /// The site spec format this agent's engine runs.
     pub spec_format: String,
     pub checks: Vec<Check>,
@@ -20,7 +23,8 @@ pub struct Check {
 }
 
 pub async fn diagnose() -> Report {
-    Report { agent: env!("CARGO_PKG_VERSION").into(), spec_format: sitedriver::FORMAT.into(), checks: vec![chrome(), signed_in().await] }
+    update::look().await;
+    Report { agent: env!("CARGO_PKG_VERSION").into(), update: update::notice(), spec_format: sitedriver::FORMAT.into(), checks: vec![chrome(), signed_in().await] }
 }
 
 async fn signed_in() -> Check {

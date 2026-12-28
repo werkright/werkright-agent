@@ -9,14 +9,28 @@ For Claude Desktop download [werkright.mcpb](https://github.com/werkright/werkri
 ```sh
 brew install werkright/tap/werkright        # macOS and Linux
 yay -S werkright-bin                        # Arch
+
+# Fedora, RHEL 10 and relatives
 sudo dnf install https://github.com/werkright/werkright-agent/releases/latest/download/werkright-linux-x64.rpm
+
+# Debian 12, Ubuntu 22.04 and later
+curl -fLO https://github.com/werkright/werkright-agent/releases/latest/download/werkright-linux-x64.deb
+sudo apt install ./werkright-linux-x64.deb
 ```
 
 ```powershell
 scoop bucket add werkright https://github.com/werkright/scoop-bucket; scoop install werkright
 ```
 
-A `.deb` for Debian and Ubuntu and the plain binaries for x64 and arm64 are in the [newest release](https://github.com/werkright/werkright-agent/releases/latest).
+The packages for arm64 and the plain binaries are in the [newest release](https://github.com/werkright/werkright-agent/releases/latest).
+
+## Updates
+
+The agent never replaces itself, your package manager does. The `.deb` and the `.rpm` add our signed source `packages.werkright.com` for that, `/etc/apt/sources.list.d/werkright.sources` or `/etc/yum.repos.d/werkright.repo`, so `apt upgrade` and `dnf upgrade` bring new versions.
+
+Once a day the agent reads the newest version's number from packages.werkright.com, without sending anything about you. `werkright status` and the pages in your browser then say how to update. Set `WERKRIGHT_NO_UPDATE_CHECK=1` to turn that off.
+
+Every file of a release is built on GitHub and can be checked with `gh attestation verify <file> --repo werkright/werkright-agent`. The packages are signed with the key `B682 F0FC 5C9E D854 3B3E 67CF 1526 3B67 D669 2701`.
 
 ## Use
 

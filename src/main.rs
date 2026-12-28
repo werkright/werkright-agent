@@ -4,6 +4,7 @@ mod loopback;
 mod mcp;
 mod texts;
 mod tools;
+mod update;
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
@@ -93,6 +94,9 @@ async fn run(cmd: Cmd) -> Result<()> {
             println!("werkright agent {}, site format {}", report.agent, report.spec_format);
             for check in &report.checks {
                 println!("{} {}: {}", if check.ok { "ok  " } else { "miss" }, check.name, check.detail);
+            }
+            if let Some(update) = &report.update {
+                eprintln!("{update}");
             }
             if report.checks.iter().any(|c| !c.ok) {
                 std::process::exit(1);

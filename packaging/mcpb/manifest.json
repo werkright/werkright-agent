@@ -21,8 +21,9 @@
     "mcp_config": {
       "command": "/bin/sh",
       "args": ["${__dirname}/server/start.sh", "mcp"],
+      "env": { "WERKRIGHT_CHANNEL": "claude-desktop" },
       "platform_overrides": {
-        "win32": { "command": "${__dirname}/server/werkright.exe", "args": ["mcp"] }
+        "win32": { "command": "${__dirname}/server/werkright.exe", "args": ["mcp"], "env": { "WERKRIGHT_CHANNEL": "claude-desktop" } }
       }
     }
   },
