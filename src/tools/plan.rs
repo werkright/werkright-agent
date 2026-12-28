@@ -38,14 +38,20 @@ pub async fn admit_apply() -> Result<()> {
     // Null means no limit, a missing value that this version does not know the answer.
     let left = plan.get("applies_left").context("the plan's answer names no limit, is there a newer version of the agent?")?;
     if left.as_u64() == Some(0) {
-        bail!("the free plan's applications through the agent are used up for the running 24 hours. Nothing was filled in or sent. The user can apply by hand on the job's page, wait, or look at werkright Pro in their settings");
+        bail!("nothing was filled in or sent, {}", account::Used);
     }
     Ok(())
 }
 
-/// Counts a sent application. A failure must not look as if the application had failed.
-pub async fn count_apply() {
-    if let Err(e) = account::call(Method::POST, "/applies", None).await {
-        eprintln!("the sent application was not counted: {e}");
+/// Counts the application the person just approved, before it is sent. Another machine may have taken the last one while
+/// they read.
+pub async fn reserve_apply() -> Result<i64> {
+    account::call(Method::POST, "/applies/reserve", None).await?["id"].as_i64().context("werkright did not count the application")
+}
+
+/// Gives it back when nothing was sent after all.
+pub async fn release_apply(id: i64) {
+    if let Err(e) = account::call(Method::DELETE, &format!("/applies/{id}"), None).await {
+        eprintln!("the application that was not sent still counts: {e}");
     }
 }

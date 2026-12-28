@@ -18,12 +18,13 @@ use sitedriver::chrome::{Chrome, Config};
 use sitedriver::journal::Journaling;
 use sitedriver::runner::Site;
 use sitedriver::runtime::{Failure, Host, Tidy, Trace};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use tokio::runtime::Handle;
 
 /// The public halves of werkright's signing keys, the one in use and a spare that is kept offline, so losing the first
 /// does not stop every installed agent. `WERKRIGHT_FLOWS_KEY` replaces them for a local API.
@@ -104,6 +105,8 @@ pub struct Order {
     pub dry_run: bool,
     /// Apply also when this job was applied to before.
     pub again: bool,
+    /// Counts for the plan once the person approved.
+    pub counted: bool,
 }
 
 /// A run that failed, for a report.
@@ -122,6 +125,8 @@ pub struct Ended {
     /// None also when the person stopped it or the site said no in a way the flow knows.
     pub broken: Option<Broken>,
     pub state: State,
+    /// The place in the plan this application took.
+    pub reserved: Option<i64>,
 }
 
 /// One browser profile, so one run at a time, also when several assistants each started an agent. Chrome's own lock does
@@ -164,13 +169,13 @@ fn copy(input: &mut Value, dir: &Path) -> Result<(Shown, Vec<Attached>)> {
 
 pub async fn run(order: Order, page: Arc<Page>) -> Result<Ended> {
     let lock = profile()?;
-    let Order { flow, target, mut input, dry_run, again } = order;
+    let Order { flow, target, mut input, dry_run, again, counted } = order;
     let target = Target::of(&target);
     let (query, host, job) = match &target {
         Target::Page(url) => (format!("host={}", host_of(url)?), Some(host_of(url)?), None),
         Target::Job(id) => (format!("job={id}"), None, Some(*id)),
     };
-    let Some(answer) = account::find(&format!("/flows?{query}")).await? else {
+    let Some(answer) = account::find(&format!("/flows?{query}&agent={}", env!("CARGO_PKG_VERSION"))).await? else {
         bail!("werkright has no flows for {} yet. Give the user the link, they apply by hand", host.as_deref().unwrap_or("this job"));
     };
     let payload = verify(&serde_json::from_value(answer)?, host.as_deref())?;
@@ -195,11 +200,12 @@ pub async fn run(order: Order, page: Arc<Page>) -> Result<Ended> {
     let (copies, files) = copy(&mut input, dir.path())?;
     let record = Record { at: Utc::now(), site: payload.site.clone(), flow: flow.into(), page: address, job, state: State::NotSent, note: String::new(), values: Value::Null, files };
     let (site, revision) = (payload.site, payload.revision);
+    let main = Handle::current();
     // The engine's types stay on one thread.
     tokio::task::spawn_blocking(move || {
         let _lock = lock;
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        let person = Person { site: site.clone(), dry_run, page, copies, record: RefCell::new(record) };
+        let person = Person { site: site.clone(), dry_run, page, copies, record: RefCell::new(record), counted, reserved: Cell::new(None), held: RefCell::new(None), main };
         tokio::task::LocalSet::new().block_on(&runtime, on_this_thread(dir.path(), flow, site, revision, input, Rc::new(person)))
     })
     .await?
@@ -264,7 +270,11 @@ async fn on_this_thread(dir: &Path, flow: &'static str, name: String, revision: 
                 format!("{told}. Nothing was sent")
             };
             said_to_person = if page.refused() || (page.stopped() && !sends) { texts().nothing_sent.into() } else { f.message.clone() };
-            if f.kind != "NotApproved" && !page.refused() && !page.stopped() {
+            let held = *person.held.borrow();
+            if let Some(held) = held {
+                said_to_person = held.into();
+            }
+            if held.is_none() && f.kind != "NotApproved" && !page.refused() && !page.stopped() {
                 broken = Some(Broken { site: name.clone(), revision, flow, input, failure: f, trace: host.trace() });
             }
             (if open { State::Unclear } else { State::NotSent }, Err(anyhow::anyhow!(error)))
@@ -285,5 +295,5 @@ async fn on_this_thread(dir: &Path, flow: &'static str, name: String, revision: 
         (Err(_), _) => texts().not_sent,
     };
     page.end(title, if said_to_person.is_empty() { String::new() } else { page::line(&said_to_person) });
-    Ok(Ended { result, broken, state })
+    Ok(Ended { result, broken, state, reserved: person.reserved.get() })
 }

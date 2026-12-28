@@ -139,6 +139,18 @@ async fn callback(server: &mut Loopback, state: &str) -> Result<(String, Request
     bail!("the local address for the sign in was closed")
 }
 
+/// The free plan holds no more of this.
+#[derive(Debug)]
+pub struct Used;
+
+impl std::fmt::Display for Used {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("the free plan's applications through the agent are used up for the running 24 hours. The user can apply by hand on the job's page, wait, or look at werkright Pro in their settings")
+    }
+}
+
+impl std::error::Error for Used {}
+
 /// One call to the account through the website, the answer as JSON (null for none).
 pub async fn call(method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value> {
     let mut request = CLIENT.request(method, format!("{}/agent/v1/me{path}", site()));
@@ -159,6 +171,9 @@ async fn send(request: reqwest::RequestBuilder) -> Result<Option<Value>> {
     let text = response.text().await?;
     if status == reqwest::StatusCode::UNAUTHORIZED {
         bail!("werkright refused the sign in, it was ended or is no longer valid. Call account_sign_in or run `werkright login` in a terminal");
+    }
+    if status == reqwest::StatusCode::PAYMENT_REQUIRED {
+        return Err(Used.into());
     }
     if status == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);

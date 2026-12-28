@@ -76,14 +76,14 @@ fn ready(files: BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
 
 /// Runs a flow in the background and keeps a failure for a report.
 async fn run(tool: &'static str, order: Order, stopped: impl Future<Output = ()>) -> Result<String> {
-    let counted = order.flow == "apply" && !order.dry_run;
+    let counted = order.counted;
     runs::start(tool, texts().agent_title.into(), stopped, move |page| async move {
         if counted {
             plan::admit_apply().await?;
         }
         let ended = flows::run(order, page.clone()).await?;
-        if counted && !matches!(ended.state, State::NotSent) {
-            plan::count_apply().await;
+        if let (Some(place), State::NotSent) = (ended.reserved, ended.state) {
+            plan::release_apply(place).await;
         }
         match &ended.broken {
             Some(broken) => report::failed(broken, page),
@@ -101,7 +101,7 @@ async fn run(tool: &'static str, order: Order, stopped: impl Future<Output = ()>
 
 /// A flow that only reads, or in which the person does everything by hand.
 pub async fn read(tool: &'static str, flow: &'static str, target: String, stopped: impl Future<Output = ()>) -> Result<String> {
-    run(tool, Order { flow, target, input: json!({}), dry_run: false, again: false }, stopped).await
+    run(tool, Order { flow, target, input: json!({}), dry_run: false, again: false, counted: false }, stopped).await
 }
 
 /// The daily run is alone with strangers' mail and ads, so the ban on sending is no matter of the guide's words only.
@@ -116,7 +116,7 @@ pub async fn apply(apply: Apply, stopped: impl Future<Output = ()>) -> Result<St
     let Apply { job, answers, files, dry_run, again } = apply;
     allowed(dry_run)?;
     let input = json!({ "answers": answers, "files": ready(files)? });
-    run("job_apply", Order { flow: "apply", target: job, input, dry_run, again }, stopped).await
+    run("job_apply", Order { flow: "apply", target: job, input, dry_run, again, counted: !dry_run }, stopped).await
 }
 
 /// A form of the site itself, `key` is what the flow calls the values.
@@ -125,5 +125,5 @@ pub async fn send(tool: &'static str, flow: &'static str, key: &str, form: SiteF
     allowed(dry_run)?;
     let mut input: Value = json!({ "files": ready(files)? });
     input[key] = json!(values);
-    run(tool, Order { flow, target: url, input, dry_run, again: false }, stopped).await
+    run(tool, Order { flow, target: url, input, dry_run, again: false, counted: false }, stopped).await
 }
