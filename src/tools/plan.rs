@@ -18,7 +18,7 @@ pub async fn subscribe() -> Result<Value> {
     let page = account::call(Method::POST, "/plan/checkout", Some(json!({ "locale": locale() }))).await?;
     Ok(json!({
         "url": page["url"],
-        "price": "10 EUR a month including VAT, renews every month, can be cancelled any time to the end of the paid month",
+        "price": "10 EUR a month plus the VAT of the user's country, with VAT that is 11.90 EUR in Germany, 12 EUR in Austria, 10.81 EUR in Switzerland and 12 EUR in the United Kingdom, elsewhere the payment page shows the sum. Name the user the sum with VAT. Renews every month, can be cancelled any time to the end of the paid month",
         "withdrawal": "14 days, everything is refunded",
         "terms": format!("{}/{}", account::site(), if locale() == "de" { "de/nutzungsbedingungen" } else { "en/terms" }),
         "next": "Show the user the price, the terms and this address. They open it and pay there themselves, never fill in or press anything on that page for them. Ask plan_status afterwards"
