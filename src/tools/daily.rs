@@ -4,7 +4,7 @@
 use crate::account;
 use crate::tools::applications::{day, kinds, named, tracked};
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use reqwest::Method;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -190,6 +190,63 @@ pub fn save_profile(profile: Profile) -> Result<String> {
     Ok(format!("Saved on this machine as {}, the user can edit it there", path.display()))
 }
 
+/// Whether an application still waits for something.
+fn open(a: &Value) -> bool {
+    matches!(a["status"].as_str(), Some("received" | "applied" | "in_contact" | "interviewing" | "offer"))
+}
+
+fn section(out: &mut String, title: &str, lines: &[String]) -> Result<()> {
+    writeln!(out, "\n{title}: {}", lines.len())?;
+    lines.iter().try_for_each(|l| writeln!(out, "{l}"))?;
+    Ok(())
+}
+
+/// What waits for the user in their tracker.
+struct Points {
+    drafts: Vec<String>,
+    proposed: Vec<String>,
+    due: Vec<String>,
+    over: Vec<String>,
+}
+
+impl Points {
+    fn of(all: &[Value], state: &State, today: NaiveDate) -> Self {
+        let (mut due, mut over) = (Vec::new(), Vec::new());
+        for a in all.iter().filter(|a| open(a)) {
+            if let Some(on) = a["follow_up"].as_str().and_then(day) {
+                if on <= today {
+                    due.push(format!("{} | the user set {on}", named(a)));
+                }
+                continue;
+            }
+            let Some(last) = kinds(a).filter(|(k, _)| *k != "note").last().and_then(|(_, e)| day(e["at"].as_str()?)) else { continue };
+            let quiet = (today - last).num_days();
+            let wait = if a["contract"] == "freelance" { QUIET_FREELANCE } else { QUIET_EMPLOYED };
+            if a["status"] == "applied" && quiet >= GIVEN_UP {
+                over.push(format!("{} | quiet for {quiet} days", named(a)));
+            } else if a["status"] == "applied" && quiet >= wait && kinds(a).filter(|(k, _)| *k == "message_out").count() < FOLLOW_UPS {
+                due.push(format!("{} | quiet for {quiet} days", named(a)));
+            }
+        }
+        let drafts = all.iter().filter(|a| a["status"] == "draft").map(named).collect();
+        Self { drafts, proposed: state.proposed.iter().map(Proposal::line).collect(), due, over }
+    }
+
+    fn write(&self, out: &mut String) -> Result<()> {
+        section(out, "Drafts the user has not decided on", &self.drafts)?;
+        section(out, "Steps from mail the user has not confirmed", &self.proposed)?;
+        section(out, "Follow ups due", &self.due)?;
+        section(out, "No answer for two months, suggest to archive", &self.over)
+    }
+}
+
+/// The open points outside a daily run, also without its profile.
+pub fn open_points(all: &[Value]) -> Result<String> {
+    let mut out = String::new();
+    Points::of(all, &load()?, Local::now().date_naive()).write(&mut out)?;
+    Ok(out)
+}
+
 pub async fn start(start: Start) -> Result<String> {
     let profile = std::fs::read_to_string(folder()?.join("profile.md")).unwrap_or_default();
     if profile.trim().is_empty() {
@@ -210,7 +267,6 @@ pub async fn start(start: Start) -> Result<String> {
     if !start.review {
         RUNNING.store(true, Ordering::SeqCst);
     }
-    let today = Local::now().date_naive();
     let mut out = String::new();
     match &before {
         (_, Some(began)) => writeln!(out, "The run of {} never finished, its jobs are shown again. Say so in the report.", began.with_timezone(&Local).format("%Y-%m-%d %H:%M"))?,
@@ -223,37 +279,10 @@ pub async fn start(start: Start) -> Result<String> {
     }
 
     writeln!(out, "\n<profile>\n{}\n</profile>", profile.trim())?;
-    let open = |a: &&Value| matches!(a["status"].as_str(), Some("received" | "applied" | "in_contact" | "interviewing" | "offer"));
-    let (mut due, mut over) = (Vec::new(), Vec::new());
-    for a in all.iter().filter(open) {
-        if let Some(on) = a["follow_up"].as_str().and_then(day) {
-            if on <= today {
-                due.push(format!("{} | the user set {on}", named(a)));
-            }
-            continue;
-        }
-        let Some(last) = kinds(a).filter(|(k, _)| *k != "note").last().and_then(|(_, e)| day(e["at"].as_str()?)) else { continue };
-        let quiet = (today - last).num_days();
-        let wait = if a["contract"] == "freelance" { QUIET_FREELANCE } else { QUIET_EMPLOYED };
-        if a["status"] == "applied" && quiet >= GIVEN_UP {
-            over.push(format!("{} | quiet for {quiet} days", named(a)));
-        } else if a["status"] == "applied" && quiet >= wait && kinds(a).filter(|(k, _)| *k == "message_out").count() < FOLLOW_UPS {
-            due.push(format!("{} | quiet for {quiet} days", named(a)));
-        }
-    }
-    let drafts: Vec<String> = all.iter().filter(|a| a["status"] == "draft").map(named).collect();
-    let waiting: Vec<String> = all.iter().filter(open).map(named).collect();
-    let proposed: Vec<String> = state.proposed.iter().map(Proposal::line).collect();
-    for (title, lines) in [
-        ("Drafts the user has not decided on", drafts),
-        ("Steps from mail the user has not confirmed", proposed),
-        ("Follow ups due", due),
-        ("No answer for two months, suggest to archive", over),
-        ("Applications to look for in the mail, everything open", waiting),
-    ] {
-        writeln!(out, "\n{title}: {}", lines.len())?;
-        lines.iter().try_for_each(|l| writeln!(out, "{l}"))?;
-    }
+    let points = Points::of(&all, &state, Local::now().date_naive());
+    points.write(&mut out)?;
+    let waiting: Vec<String> = all.iter().filter(|a| open(a)).map(named).collect();
+    section(&mut out, "Applications to look for in the mail, everything open", &waiting)?;
     let before: BTreeSet<&str> = all.iter().filter(|a| !open(a)).filter_map(|a| a["company"].as_str()).collect();
     writeln!(out, "\nCompanies of finished applications: {}", before.into_iter().collect::<Vec<_>>().join("; "))?;
     if !start.review {

@@ -6,7 +6,7 @@ use crate::browser::runs;
 use crate::texts::texts;
 use crate::tools::applications::{self, AddEvents, ApplicationInput, Id, Sync};
 use crate::tools::forms::{self, Apply, JobUrl, SiteForm, SiteUrl};
-use crate::tools::{daily, guide, jobs, plan, report, status};
+use crate::tools::{daily, guide, jobs, plan, report, status, suggest};
 use crate::update;
 use anyhow::{Result, bail};
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -183,6 +183,24 @@ impl Agent {
     )]
     async fn report_problem(&self, call: Call) -> Answer {
         Ok(report::offer(call.ct.cancelled()).await?)
+    }
+
+    #[tool(
+        name = "suggest_improvement",
+        description = "Offers the user to send werkright an idea: a filter or a feature they missed, an ad that was read wrong, an employer that is not listed, an answer of these tools you could not work with. A page opens with the exact text and only their button sends it. Ask first, at most once in a conversation and never in the middle of an application. For a form that failed use report_problem",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn suggest_improvement(&self, params: Parameters<suggest::Suggestion>, call: Call) -> Answer {
+        Ok(suggest::improvement(params.0, call.ct.cancelled()).await?)
+    }
+
+    #[tool(
+        name = "next_steps",
+        description = "What the user could do next: drafts to decide, follow ups due, steps found in mail, applications without an answer and saved searches with new jobs. Call it when they ask what to do, what is new or how it stands, or when they start without a task",
+        annotations(read_only_hint = true)
+    )]
+    async fn next_steps(&self) -> Answer {
+        Ok(suggest::next_steps().await?)
     }
 
     #[tool(name = "site_signed_in", description = "Whether the user is signed in to a job site in the werkright browser", annotations(read_only_hint = true))]

@@ -206,7 +206,7 @@ fn answers(input: &Value) -> HashSet<Vec<String>> {
 }
 
 /// `text` without addresses, mail addresses and paths.
-fn foreign(text: &str) -> String {
+pub fn foreign(text: &str) -> String {
     let known = text.split_inclusive(char::is_whitespace).map(|part| {
         let bare = part.trim_end();
         let kind = if bare.contains("://") || bare.contains("www.") {

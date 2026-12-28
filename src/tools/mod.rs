@@ -9,3 +9,4 @@ pub mod plan;
 pub mod regions;
 pub mod report;
 pub mod status;
+pub mod suggest;
