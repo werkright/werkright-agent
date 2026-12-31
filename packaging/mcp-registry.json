@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.werkright/werkright-agent",
+  "title": "werkright agent",
+  "description": "Finds jobs in DE, AT, CH and the UK and fills in application forms. You approve each one.",
+  "version": "{{VERSION}}",
+  "websiteUrl": "https://werkright.com/en/get-agent",
+  "repository": { "url": "https://github.com/werkright/werkright-agent", "source": "github" },
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/werkright/werkright-agent/releases/download/v{{VERSION}}/werkright.mcpb",
+      "fileSha256": "{{werkright.mcpb}}",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}
